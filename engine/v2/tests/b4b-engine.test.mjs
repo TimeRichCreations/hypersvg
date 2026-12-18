@@ -249,6 +249,12 @@ export const tests = {
       s.uses = [{ id: 'a', use: 'kid', with: { n: 'got' } }, { id: 'b', use: 'kid', with: { n: "uses['a'].out" } }];
     });
     eq(codes(two), ['E-CYCLE /uses/0/with/n'], 'across two uses and the parent\'s computed value, once');
+    // Read through at() (4.5 point 8), also a row of a list reading its own list.
+    const fb = (l, k, o) => `at(at(uses.${l}, '${k}', {}), '${o}', 0)`;
+    eq(codes(withKid((s) => { s.uses = [{ id: 'k', use: 'kid', with: { n: "at(uses.k, 'out', 0)" } }]; })), ['E-CYCLE /uses/0/with/n'], 'through at()');
+    eq(codes(withKid((s) => { s.uses = [{ id: 'l', use: 'kid', key: 'item', items: "['a']", with: { n: fb('l', 'a', 'out') } }]; })), ['E-CYCLE /uses/0/with/n'], 'a row reading its own list through the fallback');
+    eq(codes(withKid((s) => { s.uses = [{ id: 'l', use: 'kid', key: 'item', items: "['a']", with: { n: fb('m', 'a', 'out') } }, { id: 'm', use: 'kid', key: 'item', items: "['a']", with: { n: fb('l', 'a', 'out') } }]; })), ['E-CYCLE /uses/0/with/n'], 'two lists through the fallback, once');
+    eq(codes(withKid((s) => { s.uses = [{ id: 'l', use: 'kid', key: 'item', items: "['a']", with: { n: fb('l', 'a', 'fixed') } }]; })), [], 'a row reading an output that reads no input');
   },
   'item 6: a machine timer\'s id is optional, like other reactions (D29, 5.14)'() {
     const d = check(files((f) => { scene(f).machines = [{ id: 'm', initial: 'wait', states: { wait: { after: [{ delayMs: 3000, target: 'done' }] }, done: {} } }]; return f; }));

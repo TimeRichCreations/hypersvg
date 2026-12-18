@@ -5,7 +5,8 @@
 import { parseXmlShared } from '../xml-shared.mjs';
 import { PROOFS, BUDGET_MEASURES, ADDRESS } from './tables.mjs';
 import { combine } from './combine.mjs';
-import { roleOf, boxOf, keepOf } from '../../src/marks.mjs';
+import { roleOf, boxOf } from '../../src/marks.mjs';
+import { keepOf } from '../../src/mark-sides.mjs';
 
 export { playingOnly } from './playing.mjs';
 

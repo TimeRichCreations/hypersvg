@@ -140,6 +140,7 @@
 - engine/v2/check/ai.mjs
 - engine/v2/check/lines.mjs
 - engine/v2/check/richtext.mjs
+- engine/v2/check/widgets.mjs
 - engine/v2/modules/chess/**
 - engine/v2/modules/chess-opponent/**
 
@@ -193,6 +194,8 @@
 - engine/v2/tests/browser/q1-player-browser.mjs
 - engine/v2/tests/browser/richtext-browser.mjs
 - engine/v2/tests/browser/shell-browser.mjs
+- engine/v2/tests/browser/range-slider-browser.mjs
+- engine/v2/tests/browser/colour-font-browser.mjs
 - engine/v2/tests/browser/x2-paint-browser.mjs
 
 # Examples, recipes, templates and presets whose needs name a built-in capability, and every example, recipe example

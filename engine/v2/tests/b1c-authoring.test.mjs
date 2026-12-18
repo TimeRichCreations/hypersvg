@@ -3,7 +3,8 @@
 // Item 4: optional ids on story links. Item 5: words that looked built: built, or refused as 2.1 drafts.
 // Item 6: the cuts with engine or content effect (compound into component, the earlier page marks, one content selector).
 // Item 7: messages (one cause, one finding; rules in words; the valid words; the author's key; file:line:col).
-import { textSlot, slotFormula, isTextDecl } from '../src/formula.mjs';
+import { slotFormula } from '../src/formula.mjs';
+import { textSlot, isTextDecl } from '../src/text-slots.mjs';
 import { withForm } from '../tools/change/targets.mjs';
 import { motionEntries, parseMotion, motionDots } from '../src/physics.mjs';
 import { parseMotion as checkerMotion } from '../check/formula/motion.mjs';
@@ -11,7 +12,7 @@ import { eq, ok, throwsCode, mapSource, schemas } from './helpers.mjs';
 import { checkExperience } from '../check/index.mjs';
 import { Drawing } from '../src/drawing.mjs';
 import { stageFocus } from '../web/input-web.mjs';
-import { marksOf } from '../src/host.mjs';
+import { marksOf } from '../src/host-ports.mjs';
 import { usedGrants, withUsedGrants } from '../src/grants-asked.mjs';
 import { endsOf } from '../src/ends.mjs';
 import { pack } from '../tools/pack.mjs';

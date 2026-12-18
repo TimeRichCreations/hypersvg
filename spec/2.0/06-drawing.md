@@ -102,6 +102,17 @@ The earlier channel names are `E-WORD-RENAMED` with the final one: `translate-x`
   pivot outside what it draws, by more than its box's longer side and more than 5% of the drawing's viewBox, warns: it would swing around a point
   away from it, as when the art moved and the pivot stayed. A pivot several parts share is a centre on purpose (a
   dial's ticks) and is not judged; `rotate *` spins freely. `W-PIVOT-OUTSIDE` (files).
+- **Motion stays on the stage.** A part whose range, with the ranges of the parts it moves with, can carry it past an
+  edge of the stage (a screen drawing's viewBox; a component's box is no stage), or of a clip on a group above it,
+  while part of it stays in view, warns: it is cut off at some frames. A range counts as far as the block's clips and
+  bindings use it; a part that a formula, control, add-on or action names counts by its whole range. Small cuts (1% of
+  the drawing, or 10% of the part) are not judged, nor art drawn past an edge at rest (a bleed, a scrolling strip),
+  what a clip hides at rest, and a part that can leave whole (an exit). `W-MOTION-BOUNDS` (files, `check.mjs
+  --review`).
+- **No blur on a moving part.** A blur filter (`feGaussianBlur`, `feDropShadow` or a CSS `blur()`) on a part that moves,
+  or inside it, warns: phones redraw the blur on every frame, and the motion stutters. A nudge (a move under 2% of the
+  drawing, a turn under 5 degrees, a scale under 0.05) is not counted. Keep a soft shadow on a part that stays still,
+  or draw the soft edge with a gradient. `W-BLUR-MOVING` (files, `check.mjs --review`).
 - A range states what was tested, not a wish. Every clip key, binding, slider, drag and add-on input on the part is proven
   inside it (5.6.7). `E-MOTION-RANGE` (files).
 - A part without `data-hsvg-motion` moves only with its parent. The `variant` channel needs no range: it chooses among
@@ -211,6 +222,12 @@ paint appears at most once; empty values, unknown paints and mixed bare and qual
   carries its own role (playing).
 - No CSS variables in drawings (2.11). Exporters may write variables as a render form (section 10).
 - A colour binding (6.8) changes which role paints a part at play, for example the bike colour a player picks.
+- **A brand colour that shows.** Added for 2.0 final. A host passes its own `accent` and `accent-2` (7.7.1). When the
+  parts a drawing marks with one of them paint, at rest and weighted by opacity, under 1% of the drawing, and no
+  variant a binding or a control chooses (a chip's `selected`, 6.2.4) draws the role large, the checker gives the hint
+  `H-COLOR-ROLE-FAINT`. Its message names each part as faint (opacity under 0.35), tiny (under 0.2% of the drawing),
+  hidden at rest, or drawn only in some variants. A stroke counts its width times its length. A hint never fails a
+  check (10.12). (files)
 - **Text styles.** `data-hsvg-text-style` names a theme text style for a text: `heading`, `body`, `caption` or a kit's
   own (7.7, D37). With a theme, the text takes the style's font; without one, its drawn `font-family` stays. A `<g>`
   passes it down. Checked with its kit, the style must exist in every theme (`E-THEME-ROLES`); checked alone, a style
@@ -485,9 +502,24 @@ A **clip** is motion over time: tracks of keys on drawn parts, in milliseconds o
 | `markers` | Up to 256 `{id, atMs, event}`, inside the duration |
 
 - `keys` are `[timeMs, value, easing?]` with times rising from 0 to at most `durationMs`, up to 4096 per track. The
-  value is a formula sampled at `play`. **[files]**
+  value is a formula sampled at `play`. A key time below the one before it, or past `durationMs`, and a marker past
+  `durationMs`, are `E-RANGE`. **[files]**
 - `stagger: {targets, eachMs}` starts copies of the track on more parts, `eachMs` (0..10,000) apart; each copy's last key, delayed,
   still lies within `durationMs`. **[files]**
+- **An idle clip starts at the drawn pose.** A looping clip that starts when its block is entered (a `play` in the
+  block's `entry`, or in the entry of a machine's initial states) warns when its first frame moves a part away from the
+  drawing: its box by more than 5% of its size (and more than 0.5% of the viewBox), its opacity or drawn share by more
+  than 0.05, or to another variant. The page shows the drawing first, so the part would jump when the clip starts. A
+  part the still does not show (hidden, at opacity 0, or drawn off the stage) is not judged. `W-IDLE-JUMP` (files,
+  `check.mjs --review`).
+- **Idle loops run by the browser.** Added for 2.0 final. A player may hand a plain idle loop to the browser's own
+  animations (Web Animations), so an idling piece writes nothing to the drawing on each frame and the page can rest. A
+  plain idle loop loops (`loop` true or a count of 2 or more), has no markers, and each of its tracks moves, rotates,
+  scales or fades a part with number keys (no formula, no negative scale); on one part, the tracks of its transform,
+  or of its opacity, share their key times, easings and delay. The engine still owns the time: the browser shows the
+  same pose at every moment as the clip played from script, at the clip's speed and its clock's rate, and a pause
+  holds it. Reduced motion, `stop` with `keep`, a replacing clip, an easing the browser refuses, and a page without Web
+  Animations play the clip from script, as before. Nothing that plays changes, only how it is painted. **[playing]**
 - A clip targets parts of its own block. To move a part inside a used component, pass an input that the component's
   own clip or binding reads (Robin's `walking` input). Each channel still has one writer (9.3). **[files]**
 
@@ -528,8 +560,8 @@ An old channel name in a track (`"channel": "translate-x"`) is `E-WORD-RENAMED` 
 
 **Easing** belongs to the destination key. The named easings are CSS's: `linear` (default), `ease` (0.25, 0.1, 0.25,
 1), `ease-in` (0.42, 0, 1, 1), `ease-out` (0, 0, 0.58, 1), `ease-in-out` (0.42, 0, 0.58, 1), and `cubic-bezier(x1, y1,
-x2, y2)` for any other curve (the array `[x1, y1, x2, y2]` means the same), with x in 0..1 and y in −4..4; no other CSS
-easing is allowed. Two words are not CSS: `hold` and `theme` (the active theme's motion easing, 7.7). Before the first
+x2, y2)` for any other curve (the array `[x1, y1, x2, y2]` means the same), with x in 0..1 and y in −4..4 (a curve
+outside them is `E-RANGE`; browsers refuse an x outside 0..1); no other CSS easing is allowed. Two words are not CSS: `hold` and `theme` (the active theme's motion easing, 7.7). Before the first
 key a track holds the first key's value; after the last, the last key's value. The
 engine solves the cubic with 48 bisection steps; it never bakes a sample table. **[playing]** The checker proves that
 every key and overshoot stays inside the part's motion range. `E-MOTION-RANGE` **[files]**
@@ -565,6 +597,11 @@ every key and overshoot stays inside the part's motion range. `E-MOTION-RANGE` *
 A **binding** ties a value to the drawing. It repaints when a name its formula reads changes. The `bindings` list
 replaces `hsvg/0.1` `shows` and the imperative `show`, `hide` and `state` actions. Each binding has a `target`, exactly one of the keys below, and an optional `id`
 (2.1 rule 4).
+
+The engine keeps a binding's result, as it keeps a computed value's (5.2), and evaluates it again only when a name it
+read changes. A binding that reads a name that changes with no write (`now`, `elapsed`, `uses`, `spoken`, `chapter`)
+is evaluated each time. A kept result costs no formula steps. Added for 2.0 final; what plays is the same.
+**[playing]**
 
 A binding's key is its word (D33). There are ten: `text`, `label`, `visible`, `variant`, `color`, `move`, `rotate`,
 `scale`, `opacity` and `draw`. `as` and `axis` say which sort; the first listed value is the default.

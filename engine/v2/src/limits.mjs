@@ -35,6 +35,7 @@ export const FORMAT = Object.freeze({
   effectsPerBlock: 16,
   liveTimers: 1024,
   eventsPerTransaction: 100,
+  settleRounds: 1000,
   actionsPerTransaction: 4096,
   deliveriesPerTransaction: 100,
   markerCrossingsPerMs: 100,
@@ -89,6 +90,7 @@ export const FORMAT = Object.freeze({
   flowParts: 16,
   fieldStyles: 16,
   themeTextStyles: 32,
+  colorFontPaletteRoles: 16,
   moduleCallMs: 1000,
   askWith: 16,
   legalEntries: 256,
@@ -154,18 +156,6 @@ export const UP_TO = Object.freeze({
   seatValues: 256,
   turnValues: 64,
   legalTriggers: 64,
-});
-
-// The name each drawing limit has in the drawing rules (vocabularies.json svgLimits).
-export const SVG_LIMIT = Object.freeze({
-  elementsPerDrawing: "elementsPerDrawing",
-  charactersPerDrawing: "charactersPerDrawing",
-  expandedElements: "expandedElements",
-  useNesting: "useNesting",
-  filterPrimitives: "filterPrimitives",
-  filterOrMaskApplications: "filterOrMaskApplications",
-  styleUnits: "styleUnits",
-  dataUriDepth: "dataUriDepth",
 });
 
 // The limits a package raises: for each raisable id, the largest value any of its experience documents asks for.

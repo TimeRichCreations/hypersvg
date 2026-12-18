@@ -3,7 +3,7 @@
 // the mixer as 5.6.5 writes it out (worked here with BigInt, apart from the engine's code).
 import fs from 'node:fs';
 import path from 'node:path';
-import { FUNCTIONS, parse } from '../src/formula.mjs';
+import { FUNCTIONS, evaluate, parse } from '../src/formula.mjs';
 import { folder, FORMAT_ID, AREAS, WHITESPACE, casePasses, formulaConformanceFiles, sameFile, uncalledFunctions } from '../tools/make-formula-conformance.mjs';
 import { eq, ok } from './helpers.mjs';
 
@@ -128,5 +128,27 @@ export const tests = {
     }
     ok(checked >= 50, `${checked} seeded cases checked`);
     eq(refMix(0), 0);
+  },
+  'a fault that names a key says it as String() does (the PHP module gives the same text)'() {
+    const values = { o: {}, xs: [10, 20, 30] };
+    const cases = [
+      ['o.y', 'missing member y'], ['o[1]', 'missing member 1'], ['o[true]', 'missing member true'],
+      ['o[null]', 'missing member null'], ['o[[1, 2]]', 'missing member 1,2'], ['o[1e21]', 'missing member 1e+21'],
+      ['o[0.1 + 0.2]', 'missing member 0.30000000000000004'], ["o['é']", 'missing member é'],
+      ['xs[5]', 'index 5 is outside the array'], ['xs[-1]', 'index -1 is outside the array'], ['xs[0.5]', 'index 0.5 is outside the array'],
+    ];
+    const scope = { name: n => values[n], has: () => false };
+    for (const [formula, message] of cases) {
+      let said = null;
+      try { evaluate(parse(formula), scope); } catch (e) { said = e.message; }
+      eq(said, message, formula);
+    }
+    // Where the PHP module sits beside the engine, its copy of these cases is the same list.
+    const php = new URL('../../../php/tests/fixtures/formula-messages.json', import.meta.url);
+    if (fs.existsSync(php)) {
+      const doc = JSON.parse(fs.readFileSync(php, 'utf8'));
+      eq(doc.values, values);
+      eq(doc.cases.map(c => [c.formula, c.message]), cases);
+    }
   },
 };

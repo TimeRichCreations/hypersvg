@@ -7517,6 +7517,7 @@
                 "scoring",
                 "on-route",
                 "solvable",
+                "interlock",
                 "prompt-limit",
                 "pause-offscreen",
                 "dismissible",
@@ -8750,6 +8751,50 @@
                 "additionalProperties": false,
                 "required": [
                   "goal"
+                ]
+              }
+            },
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "interlock"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "id": {},
+                  "kind": {},
+                  "subject": {},
+                  "strength": {},
+                  "proof": {},
+                  "when": {},
+                  "layouts": {},
+                  "waivableBy": {},
+                  "weight": {},
+                  "steps": {},
+                  "priority": {},
+                  "floor": {},
+                  "reviewBy": {},
+                  "states": {
+                    "type": "array",
+                    "minItems": 2,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+                      "maxLength": 48
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "states"
                 ]
               }
             },

@@ -5,8 +5,9 @@
 import * as checked from './mount-checked.mjs';
 import * as assetLoad from '../src/load-asset.mjs';
 import { bundleCheck } from './asset-lean.mjs';
-export { mount, mountAsync, useSchemas, sharedSchemas, HyperSvgAsset, VERSION, elementVersion, repack, readAsset, logicPort } from './asset-web.mjs';
+export { mount, mountAsync, check, useSchemas, sharedSchemas, HyperSvgAsset, VERSION, elementVersion, repack, readAsset, stillOf, describe, logicPort } from './asset-web.mjs';
 
-bundleCheck(checked.mountChecked, assetLoad.loadAsset);
-// Internal: the checked mount, which the lean one-file player borrows when a file is placed without integrity.
-export const checkedParts = Object.freeze({ mountChecked: checked.mountChecked, loadAsset: assetLoad.loadAsset });
+bundleCheck(checked.mountChecked, assetLoad.loadAsset, checked.checkPackage);
+// Internal: the checked mount, which the lean one-file player borrows when a file is placed without integrity, and its
+// checks alone (checkPackage, for check()).
+export const checkedParts = Object.freeze({ mountChecked: checked.mountChecked, loadAsset: assetLoad.loadAsset, checkPackage: checked.checkPackage });

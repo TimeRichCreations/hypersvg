@@ -55,6 +55,13 @@ export const tests = {
     eq(h.read('bestScore'), 1);
     eq([code(() => h.on('secret', () => {})), code(() => h.emit('visitorName')), code(() => h.emit('start', { x: 1 }))], ['E-REF-UNKNOWN', 'E-REF-UNKNOWN', 'E-TYPE']);
   },
+  'emit: a payload that is not a plain object is refused by a trigger without one; none or null is no payload'() {
+    const { h } = make();
+    eq([[], '', 0, 5, true, 'x'].map(x => code(() => h.emit('start', x))), Array(6).fill('E-TYPE'));
+    eq(h.read('bestScore'), 0);
+    h.emit('start'); h.emit('start', null); h.emit('start', {});
+    eq(h.read('bestScore'), 3);
+  },
   async 'a change made while listeners run waits for the step to end; a throwing listener goes to onError'() {
     const errors = [];
     const { h } = make({ onError: (e) => errors.push(e.source) });

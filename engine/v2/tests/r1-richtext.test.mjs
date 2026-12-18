@@ -7,6 +7,7 @@ const { searchRunsFit } = await addonCode('../src/richtext-draw.mjs', import.met
 import { loadExperience } from '../src/load.mjs';
 import { Player } from '../src/story.mjs';
 import { Drawing } from '../src/drawing.mjs';
+import { recolorDrawing } from '../src/host-colors.mjs';
 import { files, THEME, STYLES } from './richtext-fixture/files.mjs';
 import { eq, ok, mapSource, schemas, addonCode } from './helpers.mjs';
 
@@ -169,5 +170,22 @@ export const tests = {
     p.advance(650); d.paint(); // word 2 of 0..2
     ok(/data-hsvg-lit="true"[^>]*>Sunday\.</.test(legal()) && !/data-hsvg-lit="true"[^>]*>Offer/.test(legal()), legal());
     p.advance(400); d.paint(); ok(!legal().includes('data-hsvg-lit'), 'the line ended: nothing lit');
+  },
+  'a theme switch in place draws the runs again in the new theme colours'() {
+    // Only colours differ, so the drawing is re-coloured in place (host-colors.mjs); the runs' tspans take their
+    // style's colour role from the theme, so they are drawn again too.
+    const night = { colorRoles: { ...THEME.colorRoles, accent: '#123456' } };
+    const f = { ...files, 'experience.json': { ...files['experience.json'], themes: { ...files['experience.json'].themes, night } } };
+    const { experience } = loadExperience(mapSource(f), schemas());
+    const p = new Player(experience);
+    ok(p.start().ok);
+    const d = new Drawing(p);
+    d.mountScene('ad', 'tall');
+    d.paint();
+    ok(d.serialize(d.root).includes(THEME.colorRoles.accent), 'the accent run in the day accent');
+    ok(recolorDrawing(d, { theme: 'night' }), 'switched in place');
+    d.paint();
+    const svg = d.serialize(d.root);
+    ok(svg.includes('#123456') && !svg.includes(THEME.colorRoles.accent), 'the accent run in the night accent');
   },
 };

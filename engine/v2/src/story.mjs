@@ -38,8 +38,12 @@ export class Player extends Engine {
   }
   // A new run (10.6): run values reset, stored values and the graph's memory read again, the start (or resume) entered.
   // Inputs keep their values (the host's content and the person's knobs).
-  restart() {
-    const inputs = structuredClone(this.state.blocks.experience.inputs);
+  // restart(starts) (added after 2.0.0-next.2): a new run with new start inputs, as a new mount with them would be:
+  // each named input starts at its value (over a stored knob too, as the host's value at a mount wins; it is stored at
+  // the next commit), every other input at its initial (a stored knob comes back). The callers check starts first (the
+  // host API, src/host.mjs; a fed move, logic-core.mjs). Then restart() keeps the values, as before.
+  restart(starts) {
+    const inputs = structuredClone(starts || this.state.blocks.experience.inputs);
     this.resetEngine();
     Object.assign(this.state.blocks.experience.inputs, inputs);
     this.resetStory();
@@ -233,14 +237,32 @@ export class Player extends Engine {
     const doc = this.def(address);
     if (!doc) return;
     const b = this.state.blocks[address];
-    for (const u of [...b.uses].reverse()) {
-      if (u.keys) for (const k of [...u.keys].reverse()) this.leave(`${address}/${u.id}[${k}]`);
-      else this.leave(`${address}/${u.id}`);
-    }
-    for (const mid of Object.keys(doc.machines || {}).reverse()) if (b.machines[mid]) this.exitTo(address, mid, 0);
-    this.runActions(address, doc.exit, 'exit');
-    this.unmount(address);
-    this.queue = this.queue.filter(e => !(e.address === address || e.address.startsWith(address + '/')));
+    // A block leaves once: an exit list that asks it to leave again starts no second leave. While it leaves, no list
+    // of it or of the blocks in it is read (4.5).
+    if (!b || (this.leaving ??= new Set()).has(b)) return;
+    // A block not started yet (4.5) leaves with no exit.
+    if (b.wait) return void this.unmount(address);
+    this.leaving.add(b);
+    try {
+      // An exit list can end this block itself (its parent leaving, 4.5): what is left of its leave is dropped.
+      const gone = () => this.state.blocks[address] !== b;
+      for (const u of [...b.uses].reverse()) {
+        if (u.keys) for (const k of [...u.keys, ...u.off || []].reverse()) this.leave(`${address}/${u.id}[${k}]`);
+        else this.leave(`${address}/${u.id}`);
+        if (gone()) return;
+      }
+      for (const mid of Object.keys(doc.machines || {}).reverse()) { if (b.machines[mid]) this.exitTo(address, mid, 0); if (gone()) return; }
+      this.runActions(address, doc.exit, 'exit');
+      if (gone()) return;
+      this.unmount(address);
+      // Its queued events go with it, but a row's declared output event still reaches its list's holder (4.5).
+      this.queue = this.queue.filter(e => {
+        if (e.address !== address && !e.address.startsWith(address + '/')) return true;
+        if (e.address !== address || b.kind !== 'component' || doc.outputs?.[e.name]?.kind !== 'event') return false;
+        e.left = { b, doc };
+        return true;
+      });
+    } finally { this.leaving.delete(b); }
   }
 
   // ---------- links ----------
@@ -306,8 +328,14 @@ export class Player extends Engine {
       this.state.timers = this.state.timers.filter(t => !mine(t));
       s.stack.push({ scene: from, timers, suspendedAt: this.state.now });
     } else {
-      this.leave(from);
-      while (s.stack.length) this.leave(s.stack.pop().scene);
+      // The suspended callers leave too: while the scene on the stage leaves, no row starts in them (4.5).
+      const callers = s.stack.map(x => this.state.blocks[x.scene]).filter(Boolean);
+      const closing = (this.closing ??= new Set());
+      for (const b of callers) closing.add(b);
+      try {
+        this.leave(from);
+        while (s.stack.length) this.leave(s.stack.pop().scene);
+      } finally { for (const b of callers) closing.delete(b); }
     }
     this.enter(to, l.id, carry);
   }

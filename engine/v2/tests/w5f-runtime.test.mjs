@@ -236,6 +236,406 @@ export const tests = {
     eq(r2.ok, false); eq(r2.fault.code, 'E-ID-DUPLICATE');
   },
 
+  // A row's own write can take it off its list mid-event, and another row's entry can bring its key back as a new row
+  // (fix 32 retest 5). The row that left runs nothing more of the event; a row mounted afresh starts at its start.
+  'a row that leaves its list in its own transition, or in its own entry, takes no more of the event (4.5)'() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const row = (extra = {}) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id: 'row', drawing: 'row.svg',
+      values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 }, m: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+      outputs: { n: { kind: 'result', type: 'number', value: 'n' }, m: { kind: 'result', type: 'number', value: 'm' } }, ...extra }, words: {}, drawings: {} });
+    const drop = { id: 'x', call: 'player.setting', with: { drop: '1' } };
+    // In its transition: the exit list's write drops the row, so the transition's own actions and target are not run.
+    const ex = experience({ uses: [{ id: 'rows', use: 'row', into: 'r', items: "drop === 1 ? [] : ['K']", key: 'item' }] }, { inputs: { drop: knob } });
+    ex.blocks = { row: row({ machines: { m1: { initial: 'idle', states: {
+      idle: { exit: [drop], on: { tap: [{ id: 't', target: 'on', actions: [{ id: 'a', set: 'm', to: 'm + 1' }] }] } },
+      on: { entry: [{ id: 'e', set: 'm', to: 'm + 5' }] } } } } }) };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    ok(p.state.blocks['one/rows[K]'], 'the row is there');
+    const r = p.send('one/rows[K]', 'tap');
+    ok(r.ok, 'no crash');
+    eq(p.state.blocks['one/rows[K]'], undefined, 'the row left');
+    eq(p.state.blocks.one.uses.find(u => u.id === 'rows').keys, [], 'and its list is empty');
+    // In its entry: a row whose entry drops it starts no machine.
+    const ex2 = experience({ values: { show: { type: 'boolean', initial: false } },
+      uses: [{ id: 'rows', use: 'row', into: 'r', items: "show && drop === 0 ? ['K'] : []", key: 'item' }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 'w', set: 'show', to: 'true' }] }] } }, { inputs: { drop: knob } });
+    ex2.blocks = { row: row({ entry: [drop], machines: { m1: { initial: 'idle', states: { idle: { entry: [{ id: 'e', set: 'm', to: '1' }] } } } } }) };
+    const q = new Player(ex2);
+    ok(q.start().ok);
+    ok(q.send('one', 'press:add').ok, 'no crash');
+    eq(q.state.blocks['one/rows[K]'], undefined, 'the row left in its own entry');
+    eq(q.state.blocks.one.uses.find(u => u.id === 'rows').keys, []);
+  },
+  // Fix 32 retest 7: a scene that leaves takes its rows with it. A row's exit list that drops it, or brings it back,
+  // while its scene leaves, starts no second leave and no new row.
+  "a row's exit list that drops it or brings it back while its scene leaves: it leaves once, and no row comes back (4.5)"() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 99 };
+    const scene = (id, extra = {}) => ({ file: `${id}.json`, doc: { format: 'hsvg/2.0', kind: 'scene', id, drawing: `${id}.svg`, ...extra }, drawings: {}, words: {} });
+    const play = (exit) => {
+      const p = new Player({
+        doc: { format: 'hsvg/2.0', kind: 'experience', id: 'x', language: 'en', inputs: { k: knob, n: knob },
+          story: { start: 'one', scenes: { one: 'one.json', two: 'two.json' }, links: [{ id: 'one-two', from: 'one', on: 'next', to: 'two' }] } },
+        words: { en: {} }, data: {},
+        blocks: { c: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'c', drawing: 'c.svg',
+          values: { e: { type: 'number', initial: 0, minimum: 0, maximum: 9 } }, entry: [{ id: 'born', set: 'e', to: 'e + 1' }],
+          inputs: { cnt: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 99 } },
+          exit: [{ id: 'cnt', call: 'player.setting', with: { n: 'cnt + 1' } }, ...exit],
+          machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } },
+        scenes: { one: scene('one', { uses: [{ id: 'row', use: 'c', into: 'r', key: 'item', items: "k === 0 ? ['K'] : []", with: { cnt: 'n' } }],
+          outputs: { next: { kind: 'event' } }, on: { go: [{ id: 'g', actions: [{ id: 'e', emit: 'next' }] }] } }), two: scene('two') },
+      });
+      ok(p.start().ok);
+      ok(p.send('one', 'go').ok, 'no crash');
+      eq(p.scene, 'two');
+      eq(Object.keys(p.state.blocks).filter(a => a.startsWith('one')), [], 'nothing of the old scene stays');
+      return p;
+    };
+    // Its exit drops it: the exit list runs once (n is 1, not 2).
+    eq(play([{ id: 'drop', call: 'player.setting', with: { k: '1' } }]).state.blocks.experience.inputs.n, 1, 'one exit');
+    // Its exit drops it and brings it back: no new row starts in the leaving scene, and the exit list runs once.
+    eq(play([{ id: 'drop', call: 'player.setting', with: { k: '1' } }, { id: 'back', call: 'player.setting', with: { k: '0' } }]).state.blocks.experience.inputs.n, 1, 'one exit, no new row');
+  },
+  // Fix 32 retest 7: a row's address carries its key, so a key that is empty or holds / [ or ] stops play.
+  "a list key that is empty, holds / [ or ], or names no formula reads stops play with E-ID-SHAPE; other keys play (4.5)"() {
+    const ex = (items) => {
+      const e = experience({ uses: [{ id: 'rows', use: 'row', into: 'r', items, key: 'item' }] });
+      e.blocks = { row: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'row', drawing: 'row.svg' }, words: {}, drawings: {} } };
+      return e;
+    };
+    for (const k of ['k]', 'a[b', 'a/b', '', '__proto__', 'prototype', 'constructor']) {
+      const r = new Player(ex(`[${JSON.stringify(k).replace(/"/g, "'")}]`)).start();
+      eq([k, r.ok, r.fault?.code], [k, false, 'E-ID-SHAPE']);
+    }
+    const p = new Player(ex("['Ann', 'Q12', 'b c']"));
+    ok(p.start().ok, 'data keys need not be kebab-case');
+    eq(p.state.blocks.one.uses.find(u => u.id === 'rows').keys, ['Ann', 'Q12', 'b c']);
+  },
+  "a row whose entry drops it and whose exit brings it back loops: the press faults E-EVENT-LOOP, naming the list, and is rolled back (4.5)"() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const ex = experience({ values: { show: { type: 'boolean', initial: false } },
+      uses: [{ id: 'rows', use: 'row', into: 'r', items: "show && drop === 0 ? ['K'] : []", key: 'item' }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 's', set: 'show', to: 'true' }] }] } }, { inputs: { drop: knob } });
+    ex.blocks = { row: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'row', drawing: 'row.svg',
+      entry: [{ id: 'drop', call: 'player.setting', with: { drop: '1' } }], exit: [{ id: 'back', call: 'player.setting', with: { drop: '0' } }],
+      machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    const r = p.send('one', 'press:add');
+    eq([r.ok, r.fault?.code], [false, 'E-EVENT-LOOP']);
+    ok(/one rows/.test(r.fault.message) && /K/.test(r.fault.message), r.fault.message);
+    eq([p.state.blocks.one.uses.find(u => u.id === 'rows').keys, p.read('one', 'show'), p.state.blocks.experience.inputs.drop], [[], false, 0], 'rolled back');
+    eq(p.state.blocks['one/rows[K]'], undefined);
+  },
+  "a state's exit list that ends its own row runs once (4.5)"() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 99 };
+    const ex = experience({ uses: [{ id: 'rows', use: 'row', into: 'r', items: "k === 0 ? ['K'] : []", key: 'item', with: { cnt: 'n' } }] },
+      { inputs: { k: knob, n: knob } });
+    ex.blocks = { row: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'row', drawing: 'row.svg',
+      inputs: { poke: { kind: 'trigger' }, cnt: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 99 } },
+      machines: { m: { initial: 'a', states: {
+        a: { exit: [{ id: 'cnt', call: 'player.setting', with: { n: 'cnt + 1' } }, { id: 'drop', call: 'player.setting', with: { k: '1' } }],
+          on: { poke: [{ id: 't', target: 'b' }] } }, b: {} } } } }, words: {}, drawings: {} } };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    const r = p.send('one/rows[K]', 'poke');
+    ok(r.ok, r.fault?.message);
+    eq(p.state.blocks.experience.inputs.n, 1, 'one exit');
+    eq(p.state.blocks['one/rows[K]'], undefined, 'gone');
+  },
+  "a link that ends a visit leaves the waiting scene: no row starts in it while it leaves (4.5)"() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 99 };
+    const scene = (id, extra = {}) => ({ file: `${id}.json`, doc: { format: 'hsvg/2.0', kind: 'scene', id, drawing: `${id}.svg`,
+      outputs: { next: { kind: 'event' } }, on: { go: [{ id: 'g', actions: [{ id: 'e', emit: 'next' }] }] }, ...extra }, drawings: {}, words: {} });
+    const p = new Player({
+      doc: { format: 'hsvg/2.0', kind: 'experience', id: 'x', language: 'en', inputs: { k: knob, n: knob },
+        story: { start: 'one', scenes: { one: 'one.json', two: 'two.json', three: 'three.json' },
+          links: [{ id: 'one-two', from: 'one', on: 'next', to: 'two', visit: true }, { id: 'two-three', from: 'two', on: 'next', to: 'three' }] } },
+      words: { en: {} }, data: {},
+      blocks: { c: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'c', drawing: 'c.svg',
+        inputs: { cnt: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 99 } },
+        exit: [{ id: 'cnt', call: 'player.setting', with: { n: 'cnt + 1' } }],
+        machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} },
+        // A part of the visited scene whose exit changes the waiting scene's list.
+        d: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'd', drawing: 'd.svg', exit: [{ id: 'swap', call: 'player.setting', with: { k: '1' } }],
+          machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } },
+      scenes: { one: scene('one', { uses: [{ id: 'row', use: 'c', into: 'r', key: 'item', items: "k === 0 ? ['K'] : ['J']", with: { cnt: 'n' } }] }),
+        two: scene('two', { uses: [{ id: 'part', use: 'd' }] }), three: scene('three') },
+    });
+    const st = p.start();
+    ok(st.ok, st.fault?.message);
+    ok(p.send('one', 'go').ok); eq(p.scene, 'two');
+    const r = p.send('two', 'go');
+    ok(r.ok, r.fault?.message); eq(p.scene, 'three');
+    eq(Object.keys(p.state.blocks).filter(a => a.startsWith('one')), [], 'nothing of the waiting scene stays');
+    eq(p.state.blocks.experience.inputs.n, 1, 'one row left it: none started in it while it left');
+  },
+  // Fix 32 retest 9: only rows cut short while they start count towards holding a key. A list that drops and
+  // brings back a started row twice in one transaction keeps its row.
+  "a started row taken off its list and back twice in one transaction keeps its row: nothing is held (4.5)"() {
+    const ex = experience({ values: { show: { type: 'boolean', initial: true } },
+      uses: [{ id: 'rows', use: 'row', into: 'r', items: "show ? ['K'] : []", key: 'item' }],
+      on: { 'press:flip': [{ id: 'a', actions: [{ id: 's', set: 'show', to: 'false' }, { id: 'e', emit: 'b' }] }],
+        b: [{ id: 'b', actions: [{ id: 's', set: 'show', to: 'true' }, { id: 'e', emit: 'c' }] }],
+        c: [{ id: 'c', actions: [{ id: 's', set: 'show', to: 'false' }, { id: 'e', emit: 'd' }] }],
+        d: [{ id: 'd', actions: [{ id: 's', set: 'show', to: 'true' }] }] } });
+    ex.blocks = { row: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'row', drawing: 'row.svg',
+      values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } }, machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    const r = p.send('one', 'press:flip');
+    ok(r.ok, r.fault?.message);
+    eq(p.state.blocks.one.values.show, true);
+    eq(p.state.blocks.one.uses.find(u => u.id === 'rows'), { id: 'rows', keys: ['K'] }, 'the key has its row; nothing held');
+    ok(p.state.blocks['one/rows[K]'], 'K has a row');
+  },
+  // A row whose entry takes it off its list and whose exit gives it back: the press that shows it loops, faults and
+  // is rolled back whole, so the exits it ran are undone too. A fault from a person's press stops play (9.2).
+  "a loop a row's entry and exit make faults, and the press is rolled back with the exits it ran (4.5, 9.2)"() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 99 };
+    const ex = experience({ values: { show: { type: 'boolean', initial: false }, seen: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+      uses: [{ id: 'rows', use: 'row', into: 'r', items: "show && drop === 0 ? ['K'] : []", key: 'item', with: { cnt: 'n' } }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 's', set: 'show', to: 'true' }] }], 'press:hide': [{ id: 'h', actions: [{ id: 's', set: 'show', to: 'false' }] }],
+        'press:other': [{ id: 'o', actions: [{ id: 'w', set: 'seen', to: 'seen + 1' }] }] } }, { inputs: { drop: knob, n: knob } });
+    ex.blocks = { row: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'row', drawing: 'row.svg',
+      inputs: { cnt: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 99 } },
+      entry: [{ id: 'drop', call: 'player.setting', with: { drop: '1' } }],
+      exit: [{ id: 'cnt', call: 'player.setting', with: { n: 'cnt + 1' } }, { id: 'back', call: 'player.setting', with: { drop: '0' } }],
+      machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } };
+    const p = new Player(ex);
+    const rows = () => p.state.blocks.one.uses.find(u => u.id === 'rows');
+    ok(p.start().ok);
+    eq(p.send('one', 'press:add').fault?.code, 'E-EVENT-LOOP');
+    eq([rows(), p.state.blocks.experience.inputs.n], [{ id: 'rows', keys: [] }, 0], 'the press is undone, its exits with it');
+    eq(p.send('one', 'press:other').stopped, true, 'play stopped at the fault');
+  },
+
+  // Fix 32 retest 11: an ordinary list that takes a key off and brings it back again and again in one press, each
+  // time from a change outside its rows, keeps the row: only returns in the following that took the row away count.
+  'a list flipped off and on six times in one press keeps its row (4.5)'() {
+    for (const slide of [false, true]) {
+      const flip = slide ? [{ id: 't', set: 'at', to: '1 - at' }] : [{ id: 't', set: 'show', to: '!show' }];
+      const ex = experience({ values: { show: { type: 'boolean', initial: true }, at: { type: 'number', initial: 0, minimum: 0, maximum: 1 }, seen: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+        uses: [{ id: 'row', use: 'c', into: 'r', key: 'item', items: slide ? "at === 0 ? ['k'] : ['j']" : "show ? ['k'] : []" }],
+        on: { 'press:cycle': [{ id: 'c', actions: Array.from({ length: 6 }, (_, i) => ({ id: `e${i}`, emit: 'flip' })) }], flip: [{ id: 'f', actions: flip }],
+          'press:read': [{ id: 'r', actions: [{ id: 's', set: 'seen', to: 'uses.row.k.n' }] }] } });
+      ex.blocks = { c: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'c', drawing: 'c.svg',
+        values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } }, outputs: { n: { kind: 'result', type: 'number', value: 'n' } },
+        entry: [{ id: 's', set: 'n', to: '3' }], machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } };
+      const p = new Player(ex);
+      ok(p.start().ok);
+      ok(p.send('one', 'press:cycle').ok);
+      eq([p.state.blocks.one.uses[0], !!p.state.blocks['one/row[k]']], [{ id: 'row', keys: ['k'] }, true], slide ? 'slide' : 'flip');
+      const r = p.send('one', 'press:read');
+      ok(r.ok, r.fault?.message);
+      eq(p.state.blocks.one.values.seen, 3);
+    }
+  },
+  "a list that a row's own events keep flipping faults E-EVENT-LOOP, naming the list (4.5)"() {
+    const ex = experience({ values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+      uses: [{ id: 'row', use: 'c', into: 'r', key: 'item', items: "n === 0 ? ['b'] : ['c']" }],
+      on: { 'row.lo': [{ id: 'l', actions: [{ id: 'l1', set: 'n', to: '0' }] }], 'row.hi': [{ id: 'h', actions: [{ id: 'h1', set: 'n', to: '1' }] }] } });
+    ex.blocks = { c: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'c', drawing: 'c.svg', outputs: { lo: { kind: 'event' }, hi: { kind: 'event' } },
+      entry: [{ id: 'a', emit: 'lo' }, { id: 'b', emit: 'hi' }], machines: { m: { initial: 'a', states: { a: {} } } } }, words: {}, drawings: {} } };
+    const p = new Player(ex);
+    const r = p.start();
+    eq([r.ok, r.fault?.code], [false, 'E-EVENT-LOOP']);
+  },
+  // Fix 32 retest 12: the same kind of loop, carried through a row of another list, through a list inside a row, and
+  // through a setting that a row writes and the scene hears. Each goes on in the following that the first row's start
+  // set off, so its returns count and the list settles with K held.
+  'a loop that a row sets off faults E-EVENT-LOOP, whichever blocks carry it, and is rolled back (4.5)'() {
+    const m = { machines: { m: { initial: 'a', states: { a: {} } } } };
+    const block = (id, doc) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id, drawing: `${id}.svg`, ...m, ...doc }, words: {}, drawings: {} });
+    const c = block('c', { outputs: { ping: { kind: 'event' } }, entry: [{ id: 'p', emit: 'ping' }] });
+    const bool = (initial) => ({ type: 'boolean', initial });
+    const loops = (r) => eq([r.ok, r.fault?.code], [false, 'E-EVENT-LOOP']);
+    // Through a row of another list: the scene answers K's ping by hiding K and changing n; q's row hears n and sends
+    // poke; the scene answers poke by showing K again.
+    let ex = experience({ values: { show: bool(false), n: { type: 'number', initial: 0, minimum: 0, maximum: 1 } },
+      uses: [{ id: 'row', use: 'c', into: 'r', key: 'item', items: "show ? ['K'] : []" }, { id: 'q', use: 'd', into: 'r', key: 'item', items: "['x']", with: { n: 'n' } }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 'a1', set: 'show', to: 'true' }] }],
+        'row.ping': [{ id: 'h', actions: [{ id: 'h1', set: 'show', to: 'false' }, { id: 'h2', set: 'n', to: '1 - n' }] }],
+        'q.poke': [{ id: 'g', actions: [{ id: 'g1', set: 'show', to: 'true' }] }] } });
+    ex.blocks = { c, d: block('d', { inputs: { n: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 1 } }, outputs: { poke: { kind: 'event' } },
+      on: { 'changed:n': [{ id: 'cn', actions: [{ id: 'cn1', emit: 'poke' }] }] } }) };
+    let p = new Player(ex);
+    ok(p.start().ok);
+    loops(p.send('one', 'press:add'));
+    eq(p.state.blocks.one.uses[0].keys, [], 'rolled back');
+    // A list inside a row, looping as the player starts: the row's block hides K on its ping and shows it again on its
+    // own next event.
+    ex = experience({ uses: [{ id: 'l', use: 'w', into: 'r', key: 'item', items: "['x']" }] });
+    ex.blocks = { c, w: block('w', { uses: [{ id: 'a', use: 'a', into: 'r' }] }),
+      a: block('a', { values: { show: bool(true) }, outputs: { again: { kind: 'event' } }, uses: [{ id: 'in', use: 'c', into: 'r', key: 'item', items: "show ? ['K'] : []" }],
+        on: { 'in.ping': [{ id: 'h', actions: [{ id: 'h1', set: 'show', to: 'false' }, { id: 'h2', emit: 'again' }] }], again: [{ id: 'g', actions: [{ id: 'g1', set: 'show', to: 'true' }] }] } }) };
+    p = new Player(ex);
+    loops(p.start());
+    // Through a setting: K's entry writes the knob, and the scene's reaction to that change hides K and shows it again.
+    ex = experience({ values: { show: bool(false) },
+      uses: [{ id: 'row', use: 'k', into: 'r', key: 'item', items: "show ? ['K'] : []", with: { x: 'kn' } }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 'a1', set: 'show', to: 'true' }] }],
+        'changed:kn': [{ id: 'h', actions: [{ id: 'h1', set: 'show', to: 'false' }, { id: 'h2', emit: 'again' }] }],
+        again: [{ id: 'g', actions: [{ id: 'g1', set: 'show', to: 'true' }] }] } },
+      { inputs: { kn: { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 1 } } });
+    ex.blocks = { k: block('k', { inputs: { x: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 1 } }, entry: [{ id: 's', call: 'player.setting', with: { kn: '1 - x' } }] }) };
+    p = new Player(ex);
+    ok(p.start().ok);
+    loops(p.send('one', 'press:add'));
+    eq(p.state.blocks.one.uses[0].keys, [], 'rolled back');
+  },
+  // Fix 32 retest 12: flips that another row of the list sends are in the list's following, counted from that
+  // row's first event; a key that the scene itself took away before them is not counted there.
+  "flips that a row sends, each its own change, end as the list gives: no loop (4.5)"() {
+    const run = (n, off) => {
+      const ex = experience({ values: { show: { type: 'boolean', initial: true } },
+        uses: [{ id: 'l', use: 'c', into: 'r', key: 'item', items: "show ? ['a', 'K'] : ['a']", with: { me: 'item' } }],
+        on: { 'press:go': [{ id: 'g', actions: [...(off ? [{ id: 'off', set: 'show', to: 'false' }] : []), { id: 'go', emit: 'l.go', as: 'trigger' }] }],
+          'l.hi': [{ id: 'h', actions: [{ id: 'h1', set: 'show', to: '!show' }] }] } });
+      ex.blocks = { c: { doc: { format: 'hsvg/2.0', kind: 'component', id: 'c', drawing: 'c.svg', machines: { m: { initial: 'a', states: { a: {} } } },
+        inputs: { go: { kind: 'trigger' }, me: { kind: 'content', type: 'string', initial: '' } }, outputs: { hi: { kind: 'event' } },
+        on: { go: [{ id: 'g', guard: "me === 'a'", actions: Array.from({ length: n }, (_, i) => ({ id: `h${i}`, emit: 'hi' })) }] } }, words: {}, drawings: {} } };
+      const p = new Player(ex);
+      ok(p.start().ok);
+      const r = p.send('one', 'press:go');
+      ok(r.ok, r.fault?.message);
+      const e = p.state.blocks.one.uses[0];
+      return e.keys;
+    };
+    // Each flip from row a is an event of its own: K leaves and comes back with each, and the last one stands.
+    eq(run(6, false), ['a', 'K']);
+    eq(run(5, false), ['a']);
+    eq(run(5, true), ['a', 'K']);
+  },
+  // Fix 32 retest 11: a component's list that follows its new inputs starts a row whose entry writes a setting, which
+  // refreshes every row's inputs at once; the input walk under way must not then write the old item or index back.
+  "a row started by a component's new inputs does not leave other rows with old inputs (4.5)"() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const num = { type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const block = (id, doc) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id, drawing: `${id}.svg`, machines: { m: { initial: 'a', states: { a: {} } } }, ...doc }, words: {}, drawings: {} });
+    const ex = experience({ values: { v: num, more: { type: 'boolean', initial: false } },
+      uses: [{ id: 'l', use: 's', into: 'r', key: 'item', with: { val: 'index' }, items: "more ? (k === 5 ? ['s2', 's1'] : ['s1', 's2']) : ['s1']" },
+        { id: 'a', use: 'a', into: 'r', with: { x: 'v' } }],
+      on: { 'press:more': [{ id: 'm', actions: [{ id: 'w', set: 'more', to: 'true' }] }], 'press:go': [{ id: 'g', actions: [{ id: 'w', set: 'v', to: '1' }] }] } },
+      { inputs: { k: knob } });
+    ex.blocks = {
+      s: block('s', { inputs: { val: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 9 } } }),
+      a: block('a', { inputs: { x: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 9 } }, uses: [{ id: 'rr', use: 'r', into: 'r', key: 'item', items: "x > 0 ? ['r'] : []" }] }),
+      r: block('r', { entry: [{ id: 'kk', call: 'player.setting', with: { k: '5' } }] }),
+    };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    ok(p.send('one', 'press:more').ok);
+    const r = p.send('one', 'press:go');
+    ok(r.ok, r.fault?.message);
+    const b = p.state.blocks;
+    eq([b.one.uses[0].keys, b['one/l[s2]'].inputs.val, b['one/l[s1]'].inputs.val, !!b['one/a/rr[r]']], [['s2', 's1'], 0, 1, true]);
+  },
+  // Fix 32 retest 10: a component's own list follows its inputs in the same transaction, not one change later.
+  "a component's list follows its new inputs at once (4.5)"() {
+    const num = { type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const block = (id, doc) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id, drawing: `${id}.svg`, ...doc }, words: {}, drawings: {} });
+    const ex = experience({ values: { v: num }, uses: [{ id: 'box', use: 'b', into: 'r', with: { n: 'v' } }],
+      on: { 'press:up': [{ id: 'u', actions: [{ id: 's', set: 'v', to: 'v + 1' }] }] } });
+    ex.blocks = {
+      leaf: block('leaf', { machines: { q: { initial: 'x', states: { x: {} } } } }),
+      b: block('b', { inputs: { n: { kind: 'content', type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+        uses: [{ id: 'rows', use: 'leaf', into: 'r', key: 'item', items: "n === 1 ? ['A'] : n === 2 ? ['A', 'B'] : []" }],
+        machines: { q: { initial: 'x', states: { x: {} } } } }),
+    };
+    const p = new Player(ex);
+    const keys = () => p.state.blocks['one/box'].uses.find(u => u.id === 'rows').keys;
+    ok(p.start().ok);
+    eq(keys(), []);
+    ok(p.send('one', 'press:up').ok);
+    eq([keys(), !!p.state.blocks['one/box/rows[A]']], [['A'], true]);
+    ok(p.send('one', 'press:up').ok);
+    eq([keys(), !!p.state.blocks['one/box/rows[B]']], [['A', 'B'], true]);
+  },
+
+  // Fix 32 retest 6: a list that changes while a row starts or leaves. Knobs set by player.setting change the list.
+  'a row taken off its list while its own use starts, or restarted then, starts once and leaves cleanly (4.5)'() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const block = (id, doc) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id, drawing: `${id}.svg`, ...doc }, words: {}, drawings: {} });
+    const inner = block('d', { entry: [{ id: 'k', call: 'player.setting', with: { drop: '1' } }], machines: { q: { initial: 'x', states: { x: {} } } } });
+    // The inner use's entry drops the row it belongs to.
+    const ex = experience({ values: { show: { type: 'boolean', initial: false } },
+      uses: [{ id: 'rows', use: 'c', into: 'r', items: "show && drop === 0 ? ['K'] : []", key: 'item' }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 'w', set: 'show', to: 'true' }] }] } }, { inputs: { drop: knob } });
+    ex.blocks = { d: inner, c: block('c', { uses: [{ id: 'inner', use: 'd' }],
+      values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } }, entry: [{ id: 'born', set: 'n', to: '1' }],
+      machines: { m: { initial: 'a', states: { a: {} } } } }) };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    ok(p.send('one', 'press:add').ok, 'no crash');
+    eq(p.state.blocks.one.uses.find(u => u.id === 'rows').keys, []);
+    eq(Object.keys(p.state.blocks).filter(a => a.startsWith('one/rows')), [], 'the row and its use are gone');
+    // Restarted: the inner use drops K and adds N; N's entry brings K back as a new row. Each row's entry runs once.
+    const ex2 = experience({ values: { show: { type: 'boolean', initial: false } },
+      uses: [{ id: 'rows', use: 'c', into: 'r', items: "again === 1 ? ['N', 'K'] : drop === 1 ? ['N'] : show ? ['K'] : []", key: 'item', with: { who: 'item' } }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 'w', set: 'show', to: 'true' }] }] } }, { inputs: { drop: knob, again: knob } });
+    ex2.blocks = { d: inner, c: block('c', { uses: [{ id: 'inner', use: 'd' }],
+      inputs: { who: { kind: 'content', type: 'string', maxLength: 4, initial: '' } },
+      values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+      entry: [{ id: 'count', set: 'n', to: 'n + 1' }, { id: 'nk', if: "who === 'N'", then: [{ id: 'k', call: 'player.setting', with: { again: '1' } }] }],
+      machines: { m: { initial: 'a', states: { a: {} } } } }) };
+    const q = new Player(ex2);
+    ok(q.start().ok);
+    ok(q.send('one', 'press:add').ok);
+    eq(q.state.blocks.one.uses.find(u => u.id === 'rows').keys, ['N', 'K']);
+    eq([q.read('one/rows[N]', 'n'), q.read('one/rows[K]', 'n')], [1, 1], 'each entry ran once');
+    ok(q.state.blocks['one/rows[K]/inner'] && q.state.blocks['one/rows[N]/inner'], 'each row has its use');
+  },
+  "a row whose inner use's entry drops it starts whole, then leaves: both exit lists run, reading what its entry wrote (4.5)"() {
+    // The inner use's entry drops the row as it starts: the row's start runs whole first (entries in the same change,
+    // before anything is drawn), then it leaves.
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const block = (id, doc) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id, drawing: `${id}.svg`, ...doc }, words: {}, drawings: {} });
+    const ex = experience({ values: { show: { type: 'boolean', initial: false } },
+      uses: [{ id: 'rows', use: 'c', into: 'r', items: "show && drop === 0 ? ['K'] : []", key: 'item' }],
+      on: { 'press:add': [{ id: 'a', actions: [{ id: 'w', set: 'show', to: 'true' }] }] } }, { inputs: { drop: knob, seen: knob, inner: knob } });
+    ex.blocks = {
+      d: block('d', { entry: [{ id: 'k', call: 'player.setting', with: { drop: '1' } }], exit: [{ id: 'i', call: 'player.setting', with: { inner: '1' } }] }),
+      c: block('c', { uses: [{ id: 'inner', use: 'd' }], values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+        entry: [{ id: 'born', set: 'n', to: '1' }], exit: [{ id: 'bye', call: 'player.setting', with: { seen: 'n + 5' } }] }) };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    ok(p.send('one', 'press:add').ok, 'no crash');
+    eq(p.state.blocks.one.uses.find(u => u.id === 'rows').keys, []);
+    eq([p.read('experience', 'inner'), p.read('experience', 'seen')], [1, 6], 'both exit lists ran; the row read n as its entry left it');
+  },
+  'a leaving row whose exit brings its key back is a new row; dropped again, it leaves once (4.5)'() {
+    const knob = { kind: 'knob', type: 'number', initial: 0, minimum: 0, maximum: 9 };
+    const row = (doc) => ({ doc: { format: 'hsvg/2.0', kind: 'component', id: 'c', drawing: 'c.svg',
+      inputs: { poke: { kind: 'trigger' } }, values: { n: { type: 'number', initial: 0, minimum: 0, maximum: 9 } },
+      ...doc }, words: {}, drawings: {} });
+    const machines = (exit) => ({ m: { initial: 'a', states: { a: { exit, on: { poke: [{ id: 't', target: 'b' }] } }, b: {} } } });
+    // Back: the exit list asks for K again.
+    const ex = experience({ uses: [{ id: 'rows', use: 'c', into: 'r', items: "back === 1 ? ['K'] : drop === 1 ? [] : ['K']", key: 'item' }],
+      on: { 'press:drop': [{ id: 'd', actions: [{ id: 'k', call: 'player.setting', with: { drop: '1' } }] }] } }, { inputs: { drop: knob, back: knob } });
+    ex.blocks = { c: row({ exit: [{ id: 'back', call: 'player.setting', with: { back: '1' } }], machines: machines([]) }) };
+    const p = new Player(ex);
+    ok(p.start().ok);
+    ok(p.send('one/rows[K]', 'poke').ok);
+    eq(p.state.blocks['one/rows[K]'].machines.m, ['b']);
+    ok(p.send('one', 'press:drop').ok, 'no crash');
+    eq(p.state.blocks.one.uses.find(u => u.id === 'rows').keys, ['K']);
+    ok(p.state.blocks['one/rows[K]'], 'the key has its row');
+    eq(p.state.blocks['one/rows[K]'].machines.m, ['a'], 'a new row, at its start');
+    // Again: machines leave last first. m3's exit brings K back, m2's drops it again; m1 still has to leave. It leaves
+    // once, and is gone.
+    const ex2 = experience({ uses: [{ id: 'rows', use: 'c', into: 'r', items: "drop === 1 && back === 1 && again === 0 ? ['K'] : drop === 1 ? [] : ['K']", key: 'item' }],
+      on: { 'press:drop': [{ id: 'd', actions: [{ id: 'k', call: 'player.setting', with: { drop: '1' } }] }] } }, { inputs: { drop: knob, back: knob, again: knob } });
+    const one = (exit) => ({ initial: 'a', states: { a: { exit } } });
+    ex2.blocks = { c: row({ exit: [{ id: 'n', set: 'n', to: 'n + 1' }],
+      machines: { m1: one([]), m2: one([{ id: 'again', call: 'player.setting', with: { again: '1' } }]), m3: one([{ id: 'back', call: 'player.setting', with: { back: '1' } }]) } }) };
+    const q = new Player(ex2);
+    ok(q.start().ok);
+    ok(q.send('one', 'press:drop').ok, 'no crash');
+    eq(q.state.blocks.one.uses.find(u => u.id === 'rows').keys, []);
+    eq(q.state.blocks['one/rows[K]'], undefined, 'gone');
+  },
+
   // ---------- 7. shell music (6.10) ----------
   "a scene's music wins over the shell's while it plays; a scene without music lets the shell's play (6.10)"() {
     const scene = (id, extra = {}) => ({ file: `${id}.json`, doc: { format: 'hsvg/2.0', kind: 'scene', id, drawing: `${id}.svg`, outputs: { next: { kind: 'event' } }, on: { go: [{ id: 'g', actions: [{ id: 'e', emit: 'next' }] }] }, ...extra }, drawings: {}, words: {} });

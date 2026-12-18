@@ -106,12 +106,18 @@ try {
       const box = await page.evaluate((x) => { const h = window.hsvg; const r = h.drawing.frames[h.player.scene].byLocal.get(x).dom.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, id);
       await page.mouse.click(box.x, box.y);
     };
-    const state = () => page.evaluate(() => { const p = window.hsvg.player; const sails = window.hsvg.drawing.frames['farm/mill'].byLocal.get('sails').dom; return { elapsed: p.eval('farm/mill', 'elapsed'), note: p.read('farm/mill', 'note'), sails: sails.getAttribute('transform') }; });
+    // The sails' turn as drawn, in degrees: the windmill's spin is an idle loop, which the browser may play (6.7,
+    // web/idle-web.mjs) with no transform attribute, so this reads the drawn matrix against the parent's.
+    const state = () => page.evaluate(() => {
+      const p = window.hsvg.player; const sails = window.hsvg.drawing.frames['farm/mill'].byLocal.get('sails').dom;
+      const m = sails.parentNode.getCTM().inverse().multiply(sails.getCTM());
+      return { elapsed: p.eval('farm/mill', 'elapsed'), note: p.read('farm/mill', 'note'), sails: (Math.round(Math.atan2(m.b, m.a) * 180 / Math.PI) + 360) % 360 };
+    });
     await click('slow-button');
     await page.evaluate(() => window.hsvg.advance(2000));
     const a = await state();
     log(`clock, slow: elapsed ${a.elapsed}, sails ${a.sails}`);
-    if (a.elapsed !== 1000 || !/rotate\(180\)/.test(a.sails || '')) fail('clock: slow motion should give the windmill 1000 ms in 2000');
+    if (a.elapsed !== 1000 || a.sails !== 180) fail('clock: slow motion should give the windmill 1000 ms in 2000');
     await click('hold-button');
     await page.evaluate(() => window.hsvg.advance(3000));
     const b = await state();

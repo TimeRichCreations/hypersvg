@@ -11,7 +11,20 @@
 import { sayChannel } from './say.mjs';
 import { framesOf } from './refs/drawn.mjs';
 import { builtinDrawKeys, growthOf } from './builtins.mjs';
-import { channelOf, propOf } from '../src/binding-words.mjs';
+import { channelOf, wordOf } from '../src/binding-words.mjs';
+
+// What a binding writes on its part, for the one-writer rule (9.3): its channel, or its own property (text, visible,
+// look, picture, icon, color, size, points). A colour binding with a role writes only that role. null for a label.
+function propOf(b) {
+  const w = wordOf(b);
+  const ch = channelOf(b);
+  if (ch) return ch;
+  if (w === 'variant') return b.as;
+  if (w === 'color') return b.role ? `color:${b.role}` : 'color';
+  if (w === 'scale') return 'size';
+  if (w === 'draw') return 'points';
+  return w === 'text' || w === 'visible' ? w : null;
+}
 
 const CONTROL_LOOKS = new Set(['idle', 'hover', 'pressed', 'selected', 'focus', 'disabled']);
 const SCALE = new Set(['scale-x', 'scale-y']);

@@ -11,11 +11,12 @@ From the repository root.
 
 ```sh
 node engine/v2/tests/run.mjs [filter]                       # the fast tests, no browser (about 2 to 4 minutes)
+node engine/v2/tests/rows-soak.mjs                          # the long run of made lists over whole seed ranges (4.5 rows); run it before calling a change to lists or rows done
 node engine/v2/tools/check.mjs <experience folder>          # the checker (10.12)
 node engine/v2/tools/check.mjs <folder> --json              # the same, as one JSON array
 node engine/v2/tools/check.mjs <folder> --only refs,story   # some rule families only
 node engine/v2/tools/check.mjs <folder> --paint             # also painted extent (E-PAINT)
-node engine/v2/tools/check.mjs <folder> --review            # also the review findings: W-NAME-HIDES-LABEL, W-TEXT-SMALL
+node engine/v2/tools/check.mjs <folder> --review            # also the review findings: W-NAME-HIDES-LABEL, W-TEXT-SMALL, W-MOTION-BOUNDS, W-BLUR-MOVING, W-IDLE-JUMP
 node engine/v2/tools/pack.mjs <experience folder> <out folder>              # an Experience: one offline HTML file + package.json
 node engine/v2/tools/pack.mjs <folder> <out> --host <host-profile.json>     # with a host profile in the page
 node engine/v2/tools/pack.mjs <folder> <out> --accept-findings              # pack despite errors (tests only)
@@ -25,6 +26,10 @@ node engine/v2/tools/bundle-addons.mjs [--check]                           # the
 node engine/v2/tools/pack.mjs <folder> <out> --allow <owner.name>           # carry a module or capability add-on: you allow it as the page's host (spec 12)
 node engine/v2/tools/pack.mjs --asset <asset folder> <out>                  # one HyperSVG, <out>/<id>.svg (spec 2.13, 10.14)
 node engine/v2/tools/unpack.mjs <id>.svg <folder>                           # the asset folder back; pack again gives the same bytes
+node engine/v2/tools/pack.mjs --asset <asset folder> <out> --types          # also <out>/<id>.d.ts, the asset's contract for TypeScript
+node engine/v2/tools/pack.mjs <folder> <out> --shapes                       # also list identical shapes a drawing could share with <use>, and the bytes each saves (a hint; nothing is changed)
+node engine/v2/tools/contract-types.mjs <asset folder | id.svg> [<out.d.ts>] # the asset's inputs, outputs and host API as TypeScript types, made from its checked contract
+node engine/v2/tools/contract-types.mjs --player [<out.d.ts>]              # the host API types for any HyperSVG (spec 10.16)
 node engine/v2/tools/make-conformance.mjs [--check]                         # the HyperSVG conformance files (spec 10.15, spec/2.0/conformance/hypersvg)
 node engine/v2/tools/make-state.mjs [--check]                              # the state fingerprint's conformance files (spec 9.6.1, spec/2.0/conformance/state); added after 2.0.0-next.0
 node engine/v2/tools/make-plays.mjs [--check]                              # the whole-play test files (spec 9.6.2, spec/2.0/conformance/plays); added after 2.0.0-next.0
@@ -54,7 +59,9 @@ node engine/v2/tools/make-renames.mjs [--check]             # spec/2.0/renames.j
 # engine/v2/tools/meter.mjs: the packer and the add-on loader add a time check to every loop and function of a logic module
 ```
 
-- The checker and the packer stop on errors (`E-`). Warnings (`W-`) are listed only.
+- The checker and the packer stop on errors (`E-`). Warnings (`W-`) are listed only. Hints (`H-`, added after
+  2.0.0-next.2: `check/hints.mjs` and `check/interlock.mjs`) follow the count, then their own count; they never change
+  the exit code, and `--json` gives them `level: "hint"`.
 - The change tool (9.10, A9.2) saves edits as new revisions. It runs shape, replay, revision, reach, type and bounds,
   rights, rules and apply, in order, and writes nothing unless all pass. The receipt goes beside the request
   (`<request>.receipt.json`) and, on a pass, into `evidence/changes/<target>/<id>.json`. A retry with the same id gives the first
@@ -92,8 +99,10 @@ node engine/v2/tests/browser/fault-browser.mjs        # a fault from a control, 
 node engine/v2/tests/browser/x3-browser.mjs           # a key fault stops before its shortcut; size and changed:size; destroy leaves nothing
 node engine/v2/tests/browser/input-browser.mjs        # controls by real mouse and keyboard, roles, focus
 node engine/v2/tests/browser/mount-browser.mjs        # the host API: mount, read, set, pause, restart, destroy
+node engine/v2/tests/browser/copies-browser.mjs       # many copies of one HyperSVG: read and checked once, each plays on its own
 node engine/v2/tests/browser/r1-replay-browser.mjs    # record a play in a page through mount (onMove, clock), replay it in Node: the same fingerprint after every move
 node engine/v2/tests/browser/sleep-browser.mjs        # sleep: no frames while idle, no drawing off the screen; timers, outputs, diaries and plays as with sleep off; main-thread cost
+node engine/v2/tests/browser/idle-loops-browser.mjs   # idle loops run by the browser: the same pose as from script, pause, speed, reduced motion, stop with pose, sleep; script time a frame
 node engine/v2/tests/browser/shell-browser.mjs        # the shell: stage, dialogs, the settings form, the table widget
 node engine/v2/tests/browser/ai-browser.mjs           # the AI fixture: quick replies, written answers, intents
 node engine/v2/tests/browser/fit-browser.mjs          # text fitting on a small fixture
@@ -104,6 +113,9 @@ node engine/v2/tests/browser/preview-browser.mjs      # the preview page: a kit 
 node engine/v2/tests/browser/ladder-browser.mjs       # content tiers and give-way steps in four ad sizes, live and baked
 node engine/v2/tests/browser/joins-browser.mjs        # layouts tried unreduced before give-way steps; the ladder read-out
 node engine/v2/tests/browser/richtext-browser.mjs     # rich text: runs, styles, linked parts, highlight, the form's run editor, at three sizes
+node engine/v2/tests/browser/colour-font-browser.mjs  # a COLRv1 colour-font style (added after 2.0.0-next.2): colour where the browser draws it, the plain font where it does not or the font fails; COLR_FONT=<font file> for the colour pixel check, PW_BROWSER=webkit for the plain path
+node engine/v2/tests/browser/range-slider-browser.mjs # the widgets form's two-handle range slider (added after 2.0.0-next.2): handles never cross, keys, pointer, number entry, right to left
+node engine/v2/tests/run.mjs font-files               # the checker reads each font resource: WOFF2 only, a colour font's COLR v1 and CPAL tables (tests/font-bytes.mjs makes WOFF2 bytes for tests)
 node engine/v2/tests/browser/drawing-browser.mjs      # slots, repeats, pivots, motion, snap by mouse and keys
 node engine/v2/tests/browser/motion-browser.mjs       # route, morph, fill and stroke channels, slide, stop keep
 node engine/v2/tests/browser/kit-ads-browser.mjs      # the kit ads, packed, each at its own size
@@ -119,18 +131,25 @@ node engine/v2/tests/browser/f1b-tint-browser.mjs     # the door 2 example (exam
 node engine/v2/tests/browser/f1c-browser.mjs          # inputs of the Q1c review that froze or broke a packed page now stop with a fault message
 node engine/v2/tests/browser/f1a-openurl-browser.mjs   # a link press with no host: one console line on a page alone, a notice in the dev player
 node engine/v2/tests/browser/f2-slider-browser.mjs    # every showcase slider, wide and tall: a press on its path, a drag of its handle, touch and keys
+node engine/v2/tests/browser/slider-reversed-browser.mjs    # a slider drawn backwards: Left and Right follow the handle on screen, Up and Down mean more and less
+node engine/v2/tests/browser/scaled-pages-browser.mjs  # a slider and a dial under CSS zoom, scale() wrappers and turned slots: drags, band presses and taps give the right value
 node engine/v2/tests/browser/k1-dial-browser.mjs      # dials, wide and tall: grab, turn both ways, past 180 degrees and the ends, taps, touch, keys, reduced motion
 node engine/v2/tests/browser/k2b-marks-browser.mjs     # icons by id drawn in an icon place; player.attach puts a use on a slot, it rides with the part, and goes back home
 node engine/v2/tests/browser/k2d-doors-browser.mjs     # the doors of D39 and D40: an add-on control kind (role, value text, keys) and channel (binding, clip track); a host picture shown in a picture place
+node engine/v2/tests/browser/events-browser.mjs        # calmer events: ten slider sweeps send a few dozen events, held and hsvg:settled, emit waits for its clip, mount()'s element events
 node engine/v2/tests/browser/k2f-asset-browser.mjs     # the HyperSVG (D45): the <img> rest pose, three <hypersvg-asset> cars on one player, inputs(), the latest change wins, events, the tall layout, mount(), refused assets
 node engine/v2/tests/browser/asset-integrity-browser.mjs   # integrity (D56): a match plays with no schemas fetched, a wrong value is refused, hostile files never reach the page
+node engine/v2/tests/browser/min-player-browser.mjs        # a file made for a newer player (minPlayer, 10.15): refused, both versions named, the still picture shows
 node engine/v2/tests/browser/d55-on-demand-browser.mjs     # a HyperSVG that pins effects or physics (D55): the module loaded on demand, its digest checked, refusals show the rest pose
 node engine/v2/tests/browser/sound-on-demand-browser.mjs  # sound only when used (after 2.0.0-next.0): no audio code for a silent HyperSVG; a made sound plays at the first press on every path
 node engine/v2/tests/browser/onefile-lean-browser.mjs     # the lean one-file player: an integrity mount fetches nothing but the file; a made sound plays at the first press
 node engine/v2/tests/browser/lean-fallback-browser.mjs    # the lean player without integrity: plays through the full one-file player (fullPlayer), no schemas from the host, every option unchanged, under two content security policies
+node engine/v2/tests/browser/host-additions-browser.mjs   # HyperSVG mounts: a box with no height takes the viewBox's proportions, unknown start inputs warn and are skipped, loading="lazy" plays only near the screen, controls="pointer-only" takes no tab stops, host.bounds() and check()
+node engine/v2/tests/browser/host-mirror-browser.mjs      # HyperSVG mounts: facing="left" mirrors the art with readable text, the pointer and keys work as the screen shows, host.facing() turns it live; restart(inputs) starts a new run with new start inputs
 node engine/v2/tests/browser/n5-host-browser.mjs          # host additions (after 2.0.0-next.0): theme pick, CSP nonce, hidden fault box, host words, place(name), the one-file player
 node engine/v2/tests/browser/f1-host-picks-browser.mjs     # the host's pick on a host-selected language or theme axis applies, and the host's theme wins over an input pick (7.1)
-node engine/v2/tests/browser/host-colors-browser.mjs      # host colours (experimental, 7.7.1): checked at mount, all or nothing, on every mount and the element; --shots <folder>
+node engine/v2/tests/browser/host-colors-browser.mjs      # host colours (experimental, 7.7.1): checked at mount role by role (a weak pair drops only its role), on every mount and the element; host.colors and theme switches in place; --shots <folder>
+node engine/v2/tests/browser/still-browser.mjs            # the still picture and describe() on the mounts (experimental, 10.14): equal to the live first paint
 node engine/v2/tests/browser/f1-choice-roles-browser.mjs   # choice options stay radios while a clip on another part plays (5.11)
 node engine/v2/tests/browser/host-mute-browser.mjs        # the host's mute (experimental, next.2): muted at mount, host.mute(on) at once, the person's mute stays, safe without sound
 node engine/v2/tests/browser/k2g-hooks-browser.mjs     # a --test page's hooks: play and stop a clip and paint, each part's painted box, a fault stops the page
@@ -150,6 +169,8 @@ node engine/v2/tests/browser/b4a-access-browser.mjs     # the accessibility cont
 node engine/v2/tests/browser/b4b-browser.mjs           # a control's label defaults to its only <text> (the flower's "Grow")
 node engine/v2/tests/browser/b4c-motion-browser.mjs     # the motion examples (examples/2.0-motion): face, wipe and an authored clock, packed and played
 node engine/v2/tests/bench/frames-bench.mjs <folder> 600 1 4 --full  # speed: ms per frame of an experience's steps in Node (advance 16 ms and paint)
+node engine/v2/tests/bench/bind-index-bench.mjs 100 2000 [--all]   # speed: µs per change with 100 bindings, kept results or (--all) every binding evaluated
+node engine/v2/tests/bench/copies-bench.mjs 10                       # speed: ms per copy when a page places one HyperSVG 10 times (Node, up to play)
 node engine/v2/tests/bench/speed-browser.mjs <page.html> <scene,...>    # speed: fps and longest task at 4x CPU in Chromium (a --test page)
 ```
 
@@ -208,7 +229,7 @@ host.on('entered', fn); host.read('score'); host.set('name', 'Ana'); host.pause(
   the modules register).
 - The host profile limits what the package may do: raised limits (`E-HOST-LIMIT`), grants (`E-GRANT`), axes
   (`E-AXIS-INPUT`), budgets, retention.
-- The returned API is face-only (10.6): `on`, `read`, `set`, `emit` (a promise of the step's result), `picture`,
+- The returned API is face-only (10.6): `on`, `read`, `set`, `emit` (a promise of the step's result, once its clips have ended), `picture`,
   `timeLimits`, `pause`, `resume`, `paused`, `scene`, `restart`, `clearStorage`, `setPartition`, `destroy`. `set` is
   checked before any write. Experimental (spec 10.16): `place(name)` on a page, `seat()` with the seats add-on and
   `ladder()` with the ladder add-on. In test mode it also has `internal` (internal).
@@ -219,6 +240,23 @@ host.on('entered', fn); host.read('score'); host.set('name', 'Ana'); host.pause(
   nothing in a diary.
 - The host ports `aiPort`, `pagePort` and `modulePort` come from `web/mount-web.mjs` too (`@hypersvg/core/mount`).
   They are experimental.
+- Added after 2.0.0-next.2 (experimental unless marked): `colors(set)` gives new host colours while it plays, checked
+  role by role and applied in place, and returns `{roles, dropped}` (7.7.1; a refused set keeps the earlier colours and
+  adds `refused: true`; `null` once stopped); `bounds()` gives the visible drawn art's box on a page (`null` once
+  stopped); the option `controls: 'pointer-only'` gives the drawn controls no tab stop. `hsvg.changed` comes at most
+  once a frame per input on a page, with `held: true` during a person's drag, and `hsvg.settled` `{name, value}` once at
+  the release (or a moment after the last key); each output event is heard at most 30 times a second (10.6). These
+  three need the page part for dragged controls (`web/drag-web.mjs`), loaded only with a slider, dial or drag item. The
+  HyperSVG mounts add `check(asset)` (the mount's checks without placing it; it always resolves), the `loading: 'lazy'`
+  option, the viewBox's proportions for a box with no height, and skip an undeclared start input (`mount` and
+  `mountAsync` warn `W-HOST-INPUT-UNKNOWN`; stable). The option `facing: 'left'` (and the element's `facing` attribute)
+  draws the art mirrored, text readable, the pointer, a slider's arrow keys and a group of options as the screen
+  shows (a dial's keys keep their meaning); `facing(side)` turns it live
+  (`web/facing-web.mjs`). `restart(inputs)` starts a new run as a new mount with those inputs would
+  (`src/restart-inputs.mjs`); `restart()` with none is stable, as before. On a mount of a package or a HyperSVG (not a
+  packed page), `still(options)` gives the first paint as plain SVG and `describe()` the asset's name, size, inputs,
+  outputs and roles; `stillOf(asset, options)` and `describe(asset)` from `web/asset-web.mjs` do the same with no page
+  (`src/still.mjs`, `src/still-asset.mjs`).
 
 ### Stable, experimental and internal
 
@@ -252,7 +290,8 @@ link.close();
 - Every call returns a promise. A refused call rejects with an `Error` that carries the page's `code`.
 - The calls are `set`, `emit`, `read`, `on`, `off`, `pause`, `resume`, `restart`, `scene`, `seat`, `clearStorage`,
   `setPartition` and `ladder`. Any other call is refused with `E-HOST-CALL`. `seat` and `ladder` are experimental.
-- `emit` resolves once the trigger's step is over, with the step's result, as the host API's `emit` does.
+- `emit` resolves once the trigger's step is over and its clips have ended, with the step's result, as the host API's
+  `emit` does.
 - The page takes the first `hello` from its parent window only. Every later message must carry the same token and
   come from the parent. Anything else is dropped with no reply.
 - A message over 64 KiB is refused with `E-RANGE`.
@@ -281,6 +320,7 @@ engine/v2/src/asset.mjs
 engine/v2/src/binding-words.mjs
 engine/v2/src/capabilities.mjs
 engine/v2/src/capabilities/all.mjs
+engine/v2/src/control-move.mjs
 engine/v2/src/drawing.mjs
 engine/v2/src/ends.mjs
 engine/v2/src/entry-key.mjs
@@ -292,6 +332,7 @@ engine/v2/src/host-colors.mjs
 engine/v2/src/host-profile.mjs
 engine/v2/src/host-words.mjs
 engine/v2/src/host.mjs
+engine/v2/src/idle-loops.mjs
 engine/v2/src/integrity.mjs
 engine/v2/src/kit.mjs
 engine/v2/src/layout.mjs
@@ -303,25 +344,36 @@ engine/v2/src/load.mjs
 engine/v2/src/logic-core.mjs
 engine/v2/src/marks.mjs
 engine/v2/src/members.mjs
+engine/v2/src/min-player.mjs
 engine/v2/src/mixer.mjs
 engine/v2/src/on-demand.mjs
 engine/v2/src/paint-channels.mjs
 engine/v2/src/physics.mjs
 engine/v2/src/read.mjs
 engine/v2/src/repack.mjs
+engine/v2/src/restart-inputs.mjs
 engine/v2/src/route.mjs
 engine/v2/src/runtime.mjs
 engine/v2/src/sleep.mjs
+engine/v2/src/still-asset.mjs
+engine/v2/src/still.mjs
 engine/v2/src/storage.mjs
 engine/v2/src/story.mjs
+engine/v2/src/svg-limits.mjs
 engine/v2/src/tiers.mjs
 engine/v2/src/transform.mjs
 engine/v2/src/version.mjs
+engine/v2/web/aspect-web.mjs
 engine/v2/web/asset-lean.mjs
 engine/v2/web/asset-schemas.mjs
 engine/v2/web/asset-web.mjs
 engine/v2/web/audio-web.mjs
+engine/v2/web/controls-web.mjs
+engine/v2/web/drag-web.mjs
+engine/v2/web/facing-web.mjs
+engine/v2/web/idle-web.mjs
 engine/v2/web/input-web.mjs
+engine/v2/web/lazy-web.mjs
 engine/v2/web/logic-port.mjs
 engine/v2/web/mount-checked.mjs
 engine/v2/web/on-demand-web.mjs
@@ -364,6 +416,8 @@ The engine has three layers. Each lives in its own files.
 | `src/runtime.mjs`, `src/formula.mjs` | Values, formulas, reactions, machines, actions, steps that roll back (stage 2) |
 | `src/story.mjs` | Scenes, links, timed links, visits, chapters (stage 3) |
 | `src/sleep.mjs` | Sleep (experimental): what is scheduled next (`nextDue`) and the frames a sleeping page catches up (`framesSince`) |
+| `src/idle-loops.mjs` | Idle loops (6.7): which looping clips the browser may play, and their keyframes; no DOM |
+| `src/control-move.mjs` | A slider's handle and a dial's part move by themselves from the value (5.11), unless the author writes that channel; the checker uses the same rules. It comes with `web/idle-web.mjs` |
 | `src/logic.mjs` | The logic-only entry (9.6, added after `2.0.0-next.0`): plays a checked experience with no page, feeds it the moves a page's move hook heard, and gives the state fingerprint (9.6.1); it checks a package, then plays it with `src/logic-core.mjs`. Also exports `readAsset` and `VERSION` (experimental, added for `2.0.0-next.2`) |
 | `src/logic-core.mjs` | The logic core (added for `2.0.0-next.2`): `logic()` for an experience already read, and the state fingerprint; no checker in its imports (`tests/n15c-logic-port.test.mjs`) |
 | `src/drawing.mjs` | Frames, uses, bindings, clips, variants, the theme (stage 4) |
@@ -387,11 +441,14 @@ The engine has three layers. Each lives in its own files.
 | `web/asset-lean.mjs` | The lean entry (D56, added after 2.0.0-next.0), the package's `./asset-lean` (D58): the `<hypersvg-asset>` element and `mountAsync` with `integrity`; loads the checker and schemas only for a file placed without integrity; with `fullPlayer` (experimental), or by default in the lean one-file player, that file is checked by the full one-file player, fetched once per page |
 | `web/logic-port.mjs` | `logicPort` (internal, added for `2.0.0-next.2`): a page player's logic-only engine for the replay recorder, frozen; `loadTrusted(files)` reads a file as the lean mount does. `asset-lean.mjs`, `asset-web.mjs` and the one-file players export it |
 | `src/asset.mjs` | The HyperSVG file: write it, read it and check its record and digests (shared by the packer, `unpack` and the page) |
+| `src/min-player.mjs` | The minimum player of a HyperSVG (10.15): the one table of what came in which player, versions compared by semantic versioning, and `minPlayerOf(files)` for the packer |
 | `src/asset-safety.mjs` | The safety pass for a HyperSVG (D56): no script, foreign content, event handler or outside address; needs no schemas |
 | `src/integrity.mjs` | A HyperSVG's integrity value (`sha256-<base64>`, D56): parse, hash and compare |
 | `src/members.mjs` | A package's member rules (10.8) and a plain SHA-256, shared by the checker and `mount` |
 | `web/input-web.mjs` | Controls by pointer and keyboard, roles, tab stops, names, focus (5.11, 10.3) |
 | `web/audio-web.mjs` | Sound in a page |
+| `web/idle-web.mjs` | Idle loops in a page: plays them with Web Animations, in step with the engine's clock. It also moves a slider's handle and a dial's part (`src/control-move.mjs`). A page carries it only when a clip may run as an idle loop, or it has a slider or dial |
+| `web/drag-web.mjs` | Sliders, dials and drag items a person drags (added for 2.0 final): calmer host events and the pointer under scaled pages. A page carries it only when its experience has one |
 | `web/packed-entry.mjs` | The packed page's entry |
 | `web/export-web.mjs` | A studio's "save changes" export: the edited input values as a change draft for `change.mjs make` |
 | `check/` | The checker (10.12): one module per rule family, listed in `check/index.mjs`. Every code is in `spec/2.0/errors.json` |
@@ -413,6 +470,62 @@ by scene. That comparison and its report stay with the authors, since 0.1 files 
 ## Play-time rules worth knowing
 
 - **Needs** are the union of the needs of the experience, its scenes, its shell and its blocks (10.11).
+- **Computed values** (5.2, `src/runtime.mjs` `computed()`): each result is kept with the names it read and their
+  values, and worked out again only when one of them changes. One that reads a name that changes with no write (`now`,
+  `elapsed`, `uses`, `spoken`, `chapter`, `event`) is not kept: it is worked out at every read. A loop is `E-CYCLE`,
+  from the checker and at play. Example: `docs/guide/examples/charger/` (`chargeMs`, read by a timer and a text
+  binding).
+- **Nested machine states** (5.14): an event is looked up in the active leaf state, then in each state around it.
+  A transition exits from the leaf up to the common parent, cancelling each exited state's timers before its `exit`
+  list, then enters parent first, down to each `initial` child. `active(id)` is true for the leaf and every state
+  around it. Example: the charger's `power` machine.
+- **Sliders a host listens to** (5.11, 10.6): a drag writes the value only when it moves to a new one: the nearest of
+  `positions` stops, else the knob's `minimum` plus a whole number of `step`s, else a round number (at least 100 between
+  the bounds). The page hears `hsvg.changed` at most once a frame for each knob, with the last value. `positions` or
+  `step` is how an asset keeps a drag to a few events.
+- **Handles that move by themselves** (5.11, added after 2.0.0-next.2, `src/binding-words.mjs`): a slider's handle
+  and a dial's part are placed from the value at `start + (v - min) / (max - min) * span`, unless a binding of the
+  block writes that channel of the part or its leader, or a clip track does on a slider. An author's writer wins; one
+  that does not read the value is `W-CONTROL-STILL`. A clip track on a dial's `rotate` is `E-WRITER`.
+- **Slider keys** (5.11, added after 2.0.0-next.2, `web/drag-web.mjs` `keyStep`): Up and Down move toward the
+  value's maximum and minimum. On a slider whose handle travels across the screen, Left and Right follow the handle,
+  so on one drawn backwards Right lowers the value. An upright slider and a dial keep Right with Up.
+- **`emit` waits for clips** (10.6, added after 2.0.0-next.2): it resolves when every clip its step started has
+  ended, not for a clip that loops for ever, timers or later steps. If the player stops first it rejects: with the
+  fault's code after a fault, with `E-HOST-CLOSED` on `stop` and `destroy`. A `restart` (also `clearStorage`,
+  `setPartition`) ends the step's clips, so it resolves.
+- **The minimum player** (10.15, added after 2.0.0-next.2, `src/min-player.mjs`): the packer writes `minPlayer` in the
+  record when the documents use something newer than 2.0.0-next.2 (such as `remap`). A player compares it with the
+  level it plays (`PLAYER`), not its version name, so this tree plays the files it packs. A file too new for it is
+  `E-ASSET` with both versions named, before any other key of the record is read. A player of 2.0.0-next.2 or before
+  knows no `minPlayer` and refuses the file as a record key it does not read (`E-ASSET`). With `integrity`, the bytes are
+  checked first (`E-ASSET-INTEGRITY`). The record may sit beside other tools' items in its `<metadata>`.
+- **Text, not an address** (10.14): `mount` in `web/asset-web.mjs` takes the HyperSVG's text; `mountAsync` takes
+  the text, a `Uint8Array` or an `ArrayBuffer`. The element reads `src` with `fetch`, so a `blob:` address works
+  like any other.
+- **Drawings** (2.11, 2.12): no `<style>` element; a `style` attribute holds plain declarations only
+  (`E-SVG-UNSAFE`, from the checker and from `src/asset-safety.mjs` before a HyperSVG plays). Slot names
+  (`data-hsvg-slot`) follow the id grammar, lower case with dashes (`E-MARK-VALUE`).
+- **Bindings keep their results** (9.2, added after 2.0.0-next.2, `src/runtime.mjs` `bound()`): a binding's result is
+  kept per mounted block with the names it read, and used again while each reads the same. The compute phase and the
+  paint share it, so a change works a binding out once, and only when a name it read changed. A kept result costs no
+  steps of the bindings' budget. Reads that change with no write (`now`, `elapsed`, `uses`, `spoken`, `chapter`,
+  `event`) make it worked out each time, as for computed values.
+- **Idle loops by the browser** (6.7, added after 2.0.0-next.2, `src/idle-loops.mjs`, `web/idle-web.mjs`): a clip
+  that loops, has no markers, and whose tracks move, rotate, skew, scale or fade parts with number keys (no formula,
+  no scale below 0; on one part, the tracks of one property share key times and easings) is played with
+  `Element.animate`, on the engine's time. Reduced motion, `stop` with keep, a replacing clip, and a page without
+  `Element.animate` keep the script path. The code is a page part, as sound: a packed page carries it, and a HyperSVG
+  page loads it, only when a document has such a clip, a slider or a dial (`src/on-demand.mjs` `usesMotionPart`; the
+  same part moves a slider's handle and a dial's part, `src/control-move.mjs`).
+- **Many copies, one check** (10.14, added after 2.0.0-next.2): `web/asset-lean.mjs` reads each HyperSVG text once
+  per page (`readOnce`), and `web/mount-checked.mjs` checks each package's bytes once per schemas object; later copies
+  take a copy of the checked result. A HyperSVG copy placed with other start inputs or another theme makes another
+  package, so it is checked again. Refusals are not kept.
+- **Zoomed and scaled pages** (5.11, added after 2.0.0-next.2, `web/drag-web.mjs` `screenFix`): sliders, dials and
+  drag items measure the drawing against a probe box, so CSS `zoom` and `transform: scale()` around the player are
+  allowed for. The old non-standard `zoom` (Safari today, Chromium before 128) and a CSS rotation the browser leaves out
+  of `getScreenCTM` are not.
 - **Names:** a role-prefixed field such as `action.text` is one name, in the engine as in the checker (5.3.1).
 - **At mount**, every value's and input's `initial` must fit its type and bounds, else the mount faults (5.1, 5.3).
 - **`changed:`** is queued only when a value, knob or setting differs (9.2 step 4).
@@ -462,6 +575,8 @@ node engine/v2/tools/test.mjs --all [--only <part>] [--quick] [--baseline <dir> 
 - Playwright is a test tool only: set `PW_PATH` to a folder holding `node_modules/playwright`. Without it the Node
   part runs and the tool says so. Browsers run one at a time.
 - A page packed without `--test` is tested through a copy with its hooks turned on. The page itself is not changed.
-- The checker runs with `--review` here: W-NAME-HIDES-LABEL (a name without the visible words) and W-TEXT-SMALL (text
-  under the floor where a layout's scale is known).
+- The checker runs with `--review` here: W-NAME-HIDES-LABEL (a name without the visible words), W-TEXT-SMALL (text
+  under the floor where a layout's scale is known), and, added after 2.0.0-next.2, W-MOTION-BOUNDS (a range that
+  carries a part past the stage), W-BLUR-MOVING (a blur on a moving part) and W-IDLE-JUMP (a looping entry clip that
+  starts away from the drawing).
 - Fast tests: `node engine/v2/tests/run.mjs t1-`. Browser test: `node engine/v2/tests/browser/t1-test-browser.mjs`.

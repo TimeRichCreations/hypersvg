@@ -1,8 +1,11 @@
 // Checks a 2.0 experience folder: schemas, then the cross-file rules (10.12).
 // Usage: node engine/v2/tools/check.mjs <experience folder> [--only refs,story] [--json] [--paint] [--review]
-// --review adds the review findings files can decide (check/review.mjs): W-NAME-HIDES-LABEL and W-TEXT-SMALL.
-// --json prints the findings as JSON: each with code, level (error or warning), severity, file, line, column, pointer,
-// message, reason and fix. A drawing finding names its SVG file and the element's line.
+// --review adds the review findings files can decide: W-NAME-HIDES-LABEL and W-TEXT-SMALL (check/review.mjs),
+// W-MOTION-BOUNDS and W-IDLE-JUMP (check/motion.mjs) and W-BLUR-MOVING (check/filters.mjs).
+// Hints (H- codes, check/hints.mjs and check/interlock.mjs) follow the count, one per line, then their own count. They
+// never change the exit code. In --json they follow the findings with level "hint".
+// --json prints the findings as JSON: each with code, level (error, warning or hint), severity, file, line, column,
+// pointer, message, reason and fix. A drawing finding names its SVG file and the element's line.
 //        node engine/v2/tools/check.mjs <experience or kit folder> --rights     # print the rights table (A9.1)
 //        node engine/v2/tools/check.mjs <experience folder> --previous-kit <kit folder>   # E-KIT-VERSION (4.8)
 //        node engine/v2/tools/check.mjs <experience folder> --kit <kit folder>   # find a pinned or picked kit there
@@ -67,11 +70,12 @@ if (args.includes('--previous-kit')) {
 const r = checkExperience(source, schemas, opts);
 // Every finding carries severity, line, column, pointer, address, reason and fix (10.12, rule 1).
 const found = describe(r.diags, source, r.experience);
+const hinted = describe(r.hints ?? [], source, r.experience);
 // The rules files cannot settle (8.8): each is listed as not-run, never counted as a pass. They are not findings and
 // do not change the exit code. In --json they follow the findings with severity "not-run".
 const notRun = r.experience && (!only || only.includes('rules')) ? playingOnly(r.experience) : [];
-// --json: every finding has its level (error or warning), and its file and line (a drawing finding: the SVG file).
-if (args.includes('--json')) console.log(JSON.stringify([...found.map(d => ({ code: d.code, level: d.code.startsWith('E-') ? 'error' : 'warning', ...d })), ...notRun.map(x => ({ code: 'NOT-RUN', severity: 'not-run', ...x }))], null, 1));
+// --json: every finding has its level (error, warning or hint), and its file and line (a drawing finding: the SVG file).
+if (args.includes('--json')) console.log(JSON.stringify([...found.map(d => ({ code: d.code, level: d.code.startsWith('E-') ? 'error' : 'warning', ...d })), ...notRun.map(x => ({ code: 'NOT-RUN', severity: 'not-run', ...x })), ...hinted.map(d => ({ code: d.code, level: 'hint', ...d }))], null, 1));
 else {
   for (const d of found.slice(0, 200)) console.log(findingLine(d));
   for (const x of notRun.slice(0, 200)) console.log(`NOT-RUN ${x.file} ${x.path}: rule ${x.rule ?? '?'} (${x.kind}) needs a ${x.proof} proof: ${x.why}`);
@@ -81,6 +85,11 @@ else {
   const askList = [...(asked.openUrl ? ['openUrl'] : []), ...(asked.storage || []).map(s => `storage ${s}`)];
   if (askList.length) console.log(asksLine(askList));
   console.log(findingCount(found));
+  // Hints point to a simpler or safer way to write something; the author decides (check/hints.mjs).
+  if (hinted.length) {
+    for (const d of hinted.slice(0, 200)) console.log(findingLine(d));
+    console.log(findingCount(hinted).replace(/finding(s?)/, 'hint$1'));
+  }
 }
 // Errors (E-) fail the check; warnings (W-) are listed only.
 process.exit(r.diags.some(d => d.code?.startsWith('E-')) ? 1 : 0);

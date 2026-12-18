@@ -31,3 +31,9 @@ export function framesSince(last, now, period, cap = 100) {
   const frames = Math.floor((now - last) / period + 1e-9);
   return { frames, ms: frames * Math.min(cap, Math.round(period)), last: last + frames * period };
 }
+
+// A frame period seen between two frame callbacks, or null when it is not a whole frame: a browser can deliver two
+// callbacks at nearly the same time (after a page load or a background spell), and a period of a fraction of a
+// millisecond would make the catch-up after a sleep add no engine time at all. No display runs faster than 250 Hz.
+export const MIN_FRAME_MS = 4;
+export const framePeriod = (last, t) => (last !== null && t - last >= MIN_FRAME_MS ? t - last : null);

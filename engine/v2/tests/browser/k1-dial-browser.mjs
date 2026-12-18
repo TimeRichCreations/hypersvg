@@ -1,6 +1,7 @@
 // A slider with an angle axis (a knob that turns), packed and played in a real browser. Run alone (it
 // starts a browser): node engine/v2/tests/browser/k1-dial-browser.mjs [name ...]
-// Names: fixture (engine/v2/tests/k1-fixture, two knobs), oven (skill/2.0/examples/recipes/oven-dial) (default: all).
+// Names: fixture (engine/v2/tests/k1-fixture, two knobs), auto (the fixture with no binding of the knob's turn: the
+// player turns it from the value), oven (skill/2.0/examples/recipes/oven-dial) (default: all).
 // For each knob, in each layout (wide and tall viewports):
 // - a press on the knob, and a press on the ring outside it, do not change the value or turn it (no jump);
 // - turned clockwise the value goes up, anticlockwise down; the knob follows the pointer while held;
@@ -22,13 +23,27 @@ const { pack } = await import(pathToFileURL(path.join(repo, 'engine', 'v2', 'too
 const { launchBrowser } = await import(pathToFileURL(path.join(repo, 'engine', 'v2', 'tools', 'proof', 'browser.mjs')).href);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hsvg-k1-'));
 
+// The fixture with no binding of the knob's rotate or the level's handle: the player moves them from the value (5.11).
+function autoFixture() {
+  const from = path.join(repo, 'engine', 'v2', 'tests', 'k1-fixture');
+  const dir = path.join(tmp, 'auto-fixture');
+  fs.cpSync(from, dir, { recursive: true });
+  for (const [rel, target] of [[['components', 'knob', 'component.json'], 'knob'], [['components', 'level', 'component.json'], 'handle']]) {
+    const file = path.join(dir, ...rel);
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    doc.bindings = doc.bindings.filter(b => b.target !== target);
+    fs.writeFileSync(file, JSON.stringify(doc));
+  }
+  return dir;
+}
 const CASES = {
   fixture: { dir: path.join(repo, 'engine', 'v2', 'tests', 'k1-fixture') },
+  auto: { dir: null, make: autoFixture },
   // 21 stops from its inputs (50 to 250 in steps of 10), and its spoken value.
   oven: { dir: path.join(repo, 'skill', '2.0', 'examples', 'recipes', 'oven-dial'), stops: 21, texts: ['50 °C', '250 °C', '60 °C'] },
 };
 const LAYOUTS = { wide: { width: 960, height: 600 }, tall: { width: 540, height: 960 } };
-const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CASES).filter(n => fs.existsSync(CASES[n].dir));
+const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(CASES).filter(n => !CASES[n].dir || fs.existsSync(CASES[n].dir));
 
 const problems = [];
 const want = (cond, msg) => { if (!cond) problems.push(msg); console.log(`${cond ? 'ok  ' : 'FAIL'} ${msg}`); };
@@ -38,7 +53,7 @@ const rad = (a) => a * Math.PI / 180;
 const browser = await launchBrowser();
 async function pageFile(name) {
   const out = path.join(tmp, name);
-  await pack(CASES[name].dir, out, { test: true });
+  await pack(CASES[name].dir ?? CASES[name].make(), out, { test: true });
   return path.join(out, fs.readdirSync(out).find(f => f.endsWith('.html')));
 }
 

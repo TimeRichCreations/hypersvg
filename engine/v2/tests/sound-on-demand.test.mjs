@@ -50,7 +50,8 @@ export const tests = {
     const html = (r) => fs.readFileSync(r.htmlPath ?? r.path ?? r.out, 'utf8');
     const qh = html(quiet); const lh = html(loud);
     ok(!qh.includes('createMixer') && lh.includes('createMixer'), 'the page script');
-    ok(lh.length > qh.length, 'the sound page is bigger');
+    // The quiet fixture has a slider, so it carries other page parts (motion, drags); only the audio row tells them apart.
+    ok(loud.sizes.sound?.gzip9 > 0 && quiet.sizes.sound === undefined, 'only the sound page counts the audio code');
   },
   'sound: the player imports no audio code; the synchronous mounts do; the lean entry loads it only by a dynamic import'() {
     ok(!graph('web/player-web.mjs').includes('web/audio-web.mjs'), 'player-web.mjs');

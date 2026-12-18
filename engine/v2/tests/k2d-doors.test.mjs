@@ -19,6 +19,7 @@ import { checkManifest } from '../src/addons.mjs';
 import { loadAddons } from '../tools/addons.mjs';
 import { checkFolder, pin } from '../tools/addon.mjs';
 import { FORMAT } from '../src/limits.mjs';
+import { startInputsProblem } from '../src/restart-inputs.mjs';
 import { repo, schemas, eq, ok, mapSource } from './helpers.mjs';
 
 const EXAMPLES = path.join(repo, 'engine', 'v2', 'addons', 'examples');
@@ -308,6 +309,9 @@ export const tests = {
     eq(code(() => host.picture('caption', PNG(10, 10), 'image/png')), 'E-TYPE', 'caption holds words, not a picture');
     eq(code(() => host.picture('nothing', PNG(10, 10), 'image/png')), 'E-REF-UNKNOWN');
     eq(code(() => host.set('photo', 'host:photo')), 'E-TYPE', 'only picture() names a host picture');
+    eq(code(() => host.restart({ photo: 'host:photo' })), 'E-TYPE', 'nor does a restart start value');
+    eq(startInputsProblem(p.exp.doc.inputs, { photo: 'host:photo' })?.[0], 'E-TYPE', 'nor a fed restart move, checked the same way');
+    eq(startInputsProblem(p.exp.doc.inputs, { photo: 'cat.png' }), null, 'a plain picture name is a start value');
     eq(p.read('experience', 'photo'), 'drawn', 'nothing changed');
     eq(photo(), keep);
   },

@@ -14,11 +14,12 @@ import { isHex, mixColour, dashOf } from './paint-channels.mjs';
 import { channelOf, valueOf, wordOf, isMirror } from './binding-words.mjs';
 import { routePoint } from './route.mjs';
 // The code of a binding's fault: its own, or E-EVENT-LOOP for a stack or memory error (9.2), so the page stops on it.
+const fail = (code, msg) => { const e = new Error(msg); e.code = code; throw e; };
 const faultCode = (err) => err?.code || (err instanceof RangeError || err?.name === 'InternalError' ? 'E-EVENT-LOOP' : 'E-FORMULA');
 import { fitText, drawnState } from './fit.mjs';
 import { isTierObject, wordingAt, wordingsDown, fieldShown, tierEntry, chooseTier, giveWayRules, badSteps } from './tiers.mjs';
 import { watchArt, bboxOf } from './limits-runtime.mjs';
-import { chooseLayout, shapeMapsOf, aspectsOf, directionOf, pickedLayout, picksFor, resizedBox, sizeValue, nearestSize } from './layout.mjs';
+import { chooseLayout, shapeMapsOf, aspectsOf, directionOf, pickedLayout, picksFor, resizedBox, sizeValue, nearestSize, viewBoxAspect } from './layout.mjs';
 import { roleOf, boxOf, recordOf } from './marks.mjs';
 import { IDENTITY, mul, parseTransform } from './transform.mjs';
 
@@ -27,6 +28,12 @@ const PAINT_ATTR = { fill: 'fill', stroke: 'stroke' };
 
 // The shown text of a text binding with case (6.8): upper or lower, by the language's rules.
 const caseOf = (text, kase, language) => (kase === 'upper' ? text.toLocaleUpperCase(language) : kase === 'lower' ? text.toLocaleLowerCase(language) : text);
+
+// The page part that moves a slider's handle and a dial's part from the value (src/control-move.mjs, 5.11) gives itself
+// here when it loads (web/idle-web.mjs); without it a control's part moves only by the author's writers. A drawing
+// made with the option mover (the still picture, src/still.mjs) uses that one instead, so it never depends on the page.
+let mover = null;
+export const useMover = (m) => { mover = m; };
 
 // ---------- easing (6.7) ----------
 // How long a slider's handle takes to settle on its value's place after a person lets go (5.11).
@@ -159,6 +166,7 @@ export class Drawing {
     this.mountUses(sceneId, byLocal, layoutId);
     this.scene = sceneId;
     this.root = root;
+    this.opts.face?.(this, root);
     return root;
   }
   // The shell's master frame (10.1): mounted once, with its uses; scenes then mount into its first stage slot.
@@ -177,6 +185,7 @@ export class Drawing {
     this.mountUses(shellId, byLocal, layoutId);
     this.shellId = shellId;
     this.root = root;
+    this.opts.face?.(this, root);
     this.slots = {};
     const walk = (n) => { if (!n.name) return; if (n.attrs['data-hsvg-slot'] && n.parent !== undefined) this.slots[n.attrs['data-hsvg-slot']] ??= n; n.children.forEach(walk); };
     walk(root);
@@ -234,8 +243,6 @@ export class Drawing {
     this.scene = sceneId;
     return svg;
   }
-  // The stage slot's shape, for choosing the scene's layout (7.3, 7.4).
-  stageAspect() { const b = this.stage?.box; return b && b.height ? b.width / b.height : null; }
   // The stage slot's box in CSS pixels: its drawn box times the shell's design scale and the transforms above it.
   stageSpace() {
     const b = this.stage?.box;
@@ -361,7 +368,7 @@ export class Drawing {
     for (const l of layouts) {
       const d = block.drawings?.[l.id];
       if (!l.drawing || !d || JSON.stringify(l.layoutPlan) !== plan || !/<metadata>[^<]*"derived"\s*:/.test(d.text)) continue;
-      const a = viewBoxAspectOf(d.text);
+      const a = viewBoxAspect(d.text);
       if (!(a > 0)) continue;
       const dist = Math.abs(Math.log(a) - target);
       if (dist < bestD - 1e-12) { best = d; bestD = dist; }
@@ -595,7 +602,7 @@ export class Drawing {
     const n = byLocal.get(bd.target);
     if (!n) return null;
     if (n.name !== 'rect' || (n.attrs['data-hsvg-slot'] === undefined && boxOf(n.attrs) === null)) {
-      const e = new Error(`a scale as a box sizes a <rect> slot or fit box; ${bd.target} is ${n.name === 'rect' ? 'a <rect> with no data-hsvg-slot or data-hsvg-fit mark' : `a <${n.name}>`}`); e.code = 'E-PLACE'; throw e;
+      fail('E-PLACE', `a scale as a box sizes a <rect> slot or fit box; ${bd.target} is ${n.name === 'rect' ? 'a <rect> with no data-hsvg-slot or data-hsvg-fit mark' : `a <${n.name}>`}`);
     }
     const num = (k) => Number(n.base?.[k] ?? n.attrs[k] ?? 0);
     n.drawnBox ??= { x: num('x'), y: num('y'), width: num('width'), height: num('height') };
@@ -886,7 +893,7 @@ export class Drawing {
   // linked text parts. Without it a runs or flow binding is E-NEEDS-MISSING (the engine refuses it at mount).
   richText(addr) {
     const part = this.engine.caps?.drawing('rich-text');
-    if (!part) { const err = new Error('runs and flow need the rich-text capability (needs: ["rich-text"])'); err.code = 'E-NEEDS-MISSING'; throw err; }
+    if (!part) fail('E-NEEDS-MISSING', 'runs and flow need the rich-text capability (needs: ["rich-text"])');
     return part;
   }
   // Names and live regions (6.5 item 2), on the page only (never in a saved or baked drawing): a part with a
@@ -978,6 +985,9 @@ export class Drawing {
       for (const [cid, run] of runs) {
         const clip = doc.clips?.[cid];
         if (!clip) continue;
+        // A plain idle loop the page hands to the browser (web/idle-web.mjs; it notes it in the block's memo): nothing
+        // written here, and the block does not read time for it.
+        if (this.handoff?.takes(addr, cid, f, memo)) continue;
         if (this.clipRunning(clip, run, now)) live.add(addr);
         const t = this.clipTime(clip, run, run.keptAt ?? now);
         for (const tr of clip.tracks) {
@@ -1008,7 +1018,7 @@ export class Drawing {
           else if (rich) this.richText(addr).paintRuns(this, addr, f, n, { ...bd, ...rich });
           else if ('text' in bd) {
             const tt = this.tierText(addr, bd);
-            const written = tt ? tt.text : e.template(addr, bd.text);
+            const written = tt ? tt.text : e.bound(addr, bd.text, 1);
             // case (6.8): only what is shown changes, by the active language's rules; the accessible name keeps the
             // text as written, and the fit measures the shown text.
             const t = caseOf(written, bd.case, e.state.ambient?.language || e.exp.doc.language || 'en');
@@ -1025,18 +1035,19 @@ export class Drawing {
             else if (as === 'icon') this.paintIcon(n, this.val(addr, bd.variant));
             // A picture place (6.8) shows a host picture (10.6, D40) while its value names one (host:<name>).
             const v = as === 'picture' && this.val(addr, bd.variant); const u = typeof v === 'string' && v.startsWith('host:') && e.hostPictures?.[v.slice(5)];
-            if (u) { if (n.name !== 'image') { const err = new Error(`a picture place is an <image>; ${bd.target} is a <${n.name}>`); err.code = 'E-PLACE'; throw err; } put(n, 'picture', u); }
+            if (u) { if (n.name !== 'image') fail('E-PLACE', `a picture place is an <image>; ${bd.target} is a <${n.name}>`); put(n, 'picture', u); }
           }
           else if ('draw' in bd && bd.as === 'points') this.paintPoints(f, n, bd, this.still(addr, () => this.val(addr, bd.draw)));
           else if ('color' in bd && (bd.as ?? 'marked') === 'marked') { const c = this.roleColour(this.val(addr, bd.color)); if (c) this.paintRole(n, bd.role, c); }
           else if (e.caps?.paint(wordOf(bd))) this.addonPut(e.caps.paint(wordOf(bd)), addr, n, this.glided(addr, bd, this.still(addr, () => this.val(addr, valueOf(bd))), now, live), put);
           else if (channelOf(bd)) {
             const ch = channelOf(bd); const v = this.glided(addr, bd, isMirror(bd) ? this.val(addr, bd.scale) : this.still(addr, () => this.val(addr, valueOf(bd))), now, live);
-            if (ch !== 'look' && !MOTION.has(ch) && (typeof v !== 'number' || !Number.isFinite(v))) { const err = new Error(`${ch} ${JSON.stringify(v)} is not a number`); err.code = 'E-TYPE'; throw err; }
+            if (ch !== 'look' && !MOTION.has(ch) && (typeof v !== 'number' || !Number.isFinite(v))) fail('E-TYPE', `${ch} ${JSON.stringify(v)} is not a number`);
             if (MOTION.has(ch)) this.motionPut(f, n, ch, v, bd, put, addr); else put(n, ch, v);
           }
         } catch (err) { this.faults.push({ code: faultCode(err), address: addr, message: `binding ${this.bkey(addr, bd)}: ${err.message}` }); }
       }
+      (this.opts.mover || mover)?.(this, addr, f, put); // a slider's handle and a dial's part move by themselves (src/control-move.mjs)
       // Loudness mouths (audioMouth, 6.11): the audio player sets engine.mouthLooks, a look or a channel value per part.
       for (const ml of e.mouthLooks || []) {
         if (ml.address !== addr) continue;
@@ -1242,7 +1253,6 @@ export class Drawing {
   applyHolds() {
     if (!this.holds?.size) return;
     const now = this.engine.state.now;
-    const world = (n) => { let m = IDENTITY; const chain = []; for (let x = n; x; x = x.parent) chain.push(x); for (const x of chain.reverse()) m = mul(m, parseTransform(x.attrs.transform)); return m; };
     for (const [n, h] of [...this.holds]) {
       const m = h.mover;
       const under = m.held && m.attrs.transform === m.held.to ? m.held.from : m.attrs.transform;
@@ -1326,7 +1336,6 @@ export class Drawing {
     if (!pairs.length) return;
     const followers = new Set(pairs.map(([n]) => n));
     const done = new Set();
-    const world = (n) => { let m = IDENTITY; const chain = []; for (let x = n; x; x = x.parent) chain.push(x); for (const x of chain.reverse()) m = mul(m, parseTransform(x.attrs.transform)); return m; };
     const waitsOn = (n) => { const out = []; for (let x = n; x; x = x.parent) if (followers.has(x)) out.push(x); return out; };
     let pending = pairs;
     while (pending.length) {
@@ -1351,7 +1360,7 @@ export class Drawing {
   showDrawnHidden(n) {
     if (n.base?.display === 'none' || n.attrs.display === 'none') this.set(n, 'display', undefined);
   }
-  val(addr, f) { return this.engine.eval(addr, f); }
+  val(addr, f) { return this.engine.bound(addr, f); }
   // keepTransform: a snapped item (applySnaps) keeps its transform, written again after the channels.
   restore(n, keepTransform = false) {
     for (const k of ['transform', 'opacity', 'display', 'stroke-dasharray', 'stroke-dashoffset']) if (!(keepTransform && k === 'transform')) this.set(n, k, n.base[k]);
@@ -1397,9 +1406,11 @@ export class Drawing {
   // Facing (6.8): a part whose x scale is negative (a scale on axis x of -1 faces left) is mirrored in write(); each
   // <text> inside an odd number of mirrored parts is mirrored back about its own x, with its anchor swapped (start and
   // end), so it reads the right way round in the same place. this.faceTexts holds the texts turned back, to undo when
-  // nothing mirrors them.
+  // nothing mirrors them. The host mirror (opts.face, web/facing-web.mjs: this.faceNode, a group over the whole drawing)
+  // is one more mirrored part; opts.face(this) places it and gives the texts under it.
   applyFaces(channels) {
-    const now = new Set();
+    const face = this.faceNode;
+    const now = new Set(face ? this.opts.face(this) : []);
     for (const [n, ch] of channels) {
       if (!mirrored(ch)) continue;
       const walk = (x) => { if (!x.name) return; if (x.name === 'text') now.add(x); else x.children.forEach(walk); };
@@ -1407,7 +1418,7 @@ export class Drawing {
     }
     for (const t of now) {
       let odd = false;
-      for (let x = t.parent; x; x = x.parent) if (mirrored(channels.get(x))) odd = !odd;
+      for (let x = t.parent; x; x = x.parent) if (x === face || mirrored(channels.get(x))) odd = !odd;
       if (!odd) now.delete(t);
     }
     for (const t of this.faceTexts || []) if (!now.has(t)) this.turnText(t, false);
@@ -1448,7 +1459,7 @@ export class Drawing {
   // (E-NEEDS-MISSING).
   motionApi() {
     const m = this.engine.motionChannels;
-    if (!m) { const e = new Error('motion.morph needs the motion add-on (needs: ["motion"])'); e.code = 'E-NEEDS-MISSING'; throw e; }
+    if (!m) fail('E-NEEDS-MISSING', 'motion.morph needs the motion add-on (needs: ["motion"])');
     return m;
   }
   motionMix(channel) {
@@ -1460,7 +1471,7 @@ export class Drawing {
   motionPut(f, n, channel, v, src, put, addr) {
     if (channel === 'dash') {
       // The checker proves both inside 0..1 (6.7); an easing's overshoot is clamped, as the maths does.
-      const num = (x, what) => { if (typeof x !== 'number' || !Number.isFinite(x)) { const e = new Error(`draw ${what} ${JSON.stringify(x)} is not a number`); e.code = 'E-TYPE'; throw e; } return x; };
+      const num = (x, what) => { if (typeof x !== 'number' || !Number.isFinite(x)) fail('E-TYPE', `draw ${what} ${JSON.stringify(x)} is not a number`); return x; };
       const start = src.start === undefined ? 0 : num(typeof src.start === 'string' ? this.val(addr, src.start) : src.start, 'start');
       put(n, 'dash', dashOf(num(v, 'share'), start));
       return;
@@ -1468,10 +1479,10 @@ export class Drawing {
     const m = channel === 'morph' ? this.motionApi() : null;
     if (channel === 'route') {
       const route = f.byLocal.get(src.route);
-      if (!route || route.attrs['data-hsvg-route'] === undefined) { const e = new Error(`no drawn route ${src.route} (data-hsvg-route)`); e.code = 'E-REF-UNKNOWN'; throw e; }
-      if (typeof v !== 'number' || !Number.isFinite(v)) { const e = new Error(`route progress ${JSON.stringify(v)} is not a number`); e.code = 'E-TYPE'; throw e; }
+      if (!route || route.attrs['data-hsvg-route'] === undefined) fail('E-REF-UNKNOWN', `no drawn route ${src.route} (data-hsvg-route)`);
+      if (typeof v !== 'number' || !Number.isFinite(v)) fail('E-TYPE', `route progress ${JSON.stringify(v)} is not a number`);
       const pt = routePoint(route, v);
-      if (!pt) { const e = new Error(`the route ${src.route} has no length`); e.code = 'E-REF-UNKNOWN'; throw e; }
+      if (!pt) fail('E-REF-UNKNOWN', `the route ${src.route} has no length`);
       // The route's point, in the coordinates the part is placed in (its parent's), minus its placement point.
       const map = mul(invert(n.parent ? baseWorld(n.parent) : IDENTITY) || IDENTITY, baseWorld(route));
       const x = map[0] * pt[0] + map[2] * pt[1] + map[4]; const y = map[1] * pt[0] + map[3] * pt[1] + map[5];
@@ -1481,12 +1492,12 @@ export class Drawing {
     }
     if (channel === 'morph') {
       const to = f.byLocal.get(src.to);
-      if (n.name !== 'path' || to?.name !== 'path') { const e = new Error(`morph needs two <path> parts: ${n.attrs.id} and ${src.to}`); e.code = 'E-TYPE'; throw e; }
+      if (n.name !== 'path' || to?.name !== 'path') fail('E-TYPE', `morph needs two <path> parts: ${n.attrs.id} and ${src.to}`);
       put(n, 'morph', m.morphPath(n.base.d, to.base.d, Math.max(0, Math.min(1, v))));
       return;
     }
-    if ((channel === 'fill' || channel === 'stroke') && !isHex(v)) { const e = new Error(`${channel} ${JSON.stringify(v)} is not a #rrggbb colour`); e.code = 'E-TYPE'; throw e; }
-    if (channel === 'stroke-width' && (typeof v !== 'number' || !(v >= 0))) { const e = new Error(`scale as line ${JSON.stringify(v)} is not a number of at least 0`); e.code = 'E-TYPE'; throw e; }
+    if ((channel === 'fill' || channel === 'stroke') && !isHex(v)) fail('E-TYPE', `${channel} ${JSON.stringify(v)} is not a #rrggbb colour`);
+    if (channel === 'stroke-width' && (typeof v !== 'number' || !(v >= 0))) fail('E-TYPE', `scale as line ${JSON.stringify(v)} is not a number of at least 0`);
     put(n, channel, v);
   }
   // Writes the attributes of the motion channels; restore() puts back what was there before the first write.
@@ -1532,7 +1543,6 @@ export class Drawing {
   // mapped into the area <rect>'s box, y upwards; a value outside its range sits on the box's edge. Default ranges:
   // x the item indexes, y 0..1. Only the points attribute is written.
   paintPoints(f, n, bd, list) {
-    const fail = (code, msg) => { const e = new Error(msg); e.code = code; throw e; };
     if (n.name !== 'polyline') fail('E-PLACE', `a points binding draws a <polyline>; ${bd.target} is a <${n.name}>`);
     const area = f.byLocal.get(bd.area);
     if (area?.name !== 'rect') fail('E-PLACE', `the area ${bd.area} of a points binding is not a drawn <rect>`);
@@ -1575,6 +1585,8 @@ export class Drawing {
 // The channels drawn by motionPut: the core paint channels (D28), route (D31) and morph, which motion adds (6.7).
 const MOTION = new Set(['route', 'morph', 'fill', 'stroke', 'stroke-width', 'dash']);
 // A node's drawn transform and its ancestors' up to its frame's <svg>, as one matrix (drawn transforms only).
+// The transform from a node's own space to the root's, from the transforms it has now.
+function world(n) { let m = IDENTITY; const chain = []; for (let x = n; x; x = x.parent) chain.push(x); for (const x of chain.reverse()) m = mul(m, parseTransform(x.attrs.transform)); return m; }
 function baseWorld(n) {
   const chain = [];
   for (let x = n; x && x.name !== 'svg'; x = x.parent) chain.push(x);
@@ -1592,11 +1604,6 @@ function sameChannels(a, b) {
 }
 // Sets an attribute on a node that is not mounted yet (no DOM).
 function putAttr(n, k, v) { if (!(k in n.attrs)) n.attrOrder.push(k); n.attrs[k] = String(v); }
-function viewBoxAspectOf(text) {
-  const m = /<svg\b[^>]*?\sviewBox\s*=\s*["']([^"']+)["']/.exec(String(text || ''));
-  const v = m ? m[1].trim().split(/[\s,]+/).map(Number) : [];
-  return v.length === 4 && v[2] > 0 && v[3] > 0 ? v[2] / v[3] : null;
-}
 // A face binding's value (6.8): left or right.
 // A part mirrored left to right: its x scale (scale, or scale on axis x) is negative.
 function mirrored(ch) { return !!ch && (ch.scale ?? ch['scale-x'] ?? 1) < 0; }

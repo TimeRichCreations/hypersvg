@@ -26,7 +26,7 @@ Nothing in content is asynchronous: what comes later (an AI answer, the end of a
 | 1. Queue | The source's event is queued. |
 | 2. Hear | The next event is taken from the queue (first in, first out) and given to the block that hears it: its machines in list order (5.14), then its root `on` (5.13). In each, the first reaction whose guard passes runs. A scene's outcome then goes to the story graph (3.3). |
 | 3. Act | The chosen actions run in list order. Each write is checked (type, bounds, rules) before it is stored, and the computed values that read it are updated before the next action reads them. |
-| 4. Follow | Emitted events are queued in order. After each action list, one `changed:<name>` is queued per value that differs from before the list (deep JSON equality), in order of first write. Then the `with` inputs of uses that read a changed name are evaluated again, all inputs of a use at once, and their `changed:` events are queued after the parent's, in declaration order. |
+| 4. Follow | Emitted events are queued in order. After each action list, one `changed:<name>` is queued per value that differs from before the list (deep JSON equality), in order of first write. Then the change settles (4.5): every list is read and its rows matched by key, and the `with` inputs of every use are evaluated again, all inputs of a use at once, in rounds until none changes; their `changed:` events are queued after the parent's, in declaration order. No action runs while it reads. Then rows taken off run their exit lists and new rows start; if that changed what a list reads, the settling reads again, and each such return counts as one event toward the cap. |
 | 5. Repeat | Steps 2 to 4 repeat until the queue is empty. |
 | 6. Bindings | Binding formulas are evaluated on the result; a fault rolls everything back (below). Today the engine does this for changes from the host, an editor or an add-on's input; for other sources it evaluates bindings when it paints, and a fault there stops the experience. Bindings have their own step budget, apart from the transaction's formula steps. |
 | 7. Commit | The store is published once; its revision rises by one. The starts and stops of clips and add-on runs are part of the store. |
@@ -54,17 +54,23 @@ Steps 1 to 6 are the **compute** phase, step 7 is the **commit**, step 8 the **d
 | What | When |
 |---|---|
 | Computed values (5.2) | Before the next read after any name they read changes. They form an acyclic graph; a cycle is refused (`E-CYCLE`, files). |
-| A use's `with` inputs (5.3) | In step 4, after the action list that changed a name they read. |
+| A use's `with` inputs (5.3) | In step 4, after the action list that changed a name they read, in rounds until no input changes (4.5, Settling). |
 | Output results and `uses['x'].<output>` (5.4) | When read: they are formulas over the block's own names, so a parent always reads the current value. |
-| Bindings (6.8) | In step 6, then painted in step 9. A binding that reads `elapsed` is evaluated again at each tick. |
+| Bindings (6.8) | In step 6, then painted in step 9. A binding that reads `elapsed` is evaluated again at each tick. Any other binding's result is kept until a name it read changes (6.8). |
 
-A cycle through uses (a parent's `with` reads a child's output that reads that input) is refused when the checker can
-see it (`E-CYCLE`, files); at play it is cut by the event cap.
+A cycle through uses (a parent's `with` reads a child's output that reads that input) is refused by the checker
+(`E-CYCLE`, files); it reads `uses[<formula>].<output>`, whose use it cannot name, as that output of every use that
+has it. A list's `items` and `key` read no `uses` at all (4.5). At play a cycle never settles: the rounds go on until
+the input leaves its bounds (`E-RANGE`) or the settle limit or the formula work cap is reached (`E-EVENT-LOOP`).
+Nothing waits beyond the settling: a formula that still names a key with no row when a round changes nothing faults (`E-FORMULA`), and `at()` gives its fallback.
 
 **Caps on chained events.** One transaction may run at most **100 events**, **4096 actions**, **1,000,000 formula
-work steps** (5.6.6), **100 deliveries** and **1,000 deadlines** at one engine millisecond (9.8). Going over any of
-them faults with `E-EVENT-LOOP`. The caps follow the chain of causes, not the number of blocks: one event sent to many
-blocks counts once.
+work steps** (5.6.6), **100 deliveries** and **1,000 deadlines** at one engine millisecond (9.8), and one change's
+`with` inputs may settle in at most **1,000 rounds** (4.5). Going over any of them faults with `E-EVENT-LOOP`. The caps follow the chain of causes, not the number of blocks: one event sent to many
+blocks counts once, and so do the `changed:` events that one settling queues (4.5). The fault names what
+kept going: the lists and keys of a settling that kept returning, the uses whose inputs kept changing, and for the event
+cap the last events, lists and inputs that went round. A fault rolls the
+whole change back (below).
 
 **When something fails or a budget runs out.**
 
@@ -279,6 +285,7 @@ grant and human-only path. What each one proves is listed in 10.12. Passing one 
 | Limit | Value |
 |---|---|
 | Events per transaction | 100 |
+| Rounds of one change's settling, each reading every use's `with` again (4.5) | 1,000 |
 | Actions per transaction | 4096 |
 | Deliveries per transaction | 100 |
 | Marker crossings of one clip at one engine millisecond | 100 |

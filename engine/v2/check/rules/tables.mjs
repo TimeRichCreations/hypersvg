@@ -6,7 +6,7 @@ export const PROOFS = {
   fonts: ['files'], colors: ['files'], readable: ['files'], contrast: ['files'], keyboard: ['files', 'playing'],
   'hit-target': ['files'], 'reduced-motion': ['playing'], focus: ['playing'], captions: ['files'], timing: ['files', 'playing'],
   'answers-spread': ['files'], feedback: ['playing'], scoring: ['files', 'playing'], 'on-route': ['files', 'playing'],
-  solvable: ['playing'], 'prompt-limit': ['playing'], 'pause-offscreen': ['playing'], dismissible: ['playing'],
+  solvable: ['playing'], interlock: ['files'], 'prompt-limit': ['playing'], 'pause-offscreen': ['playing'], dismissible: ['playing'],
   budget: ['files'], 'no-copy': ['files'], judgement: ['review'],
 };
 export const GIVE_WAY_KINDS = new Set(['inside', 'clear', 'fits', 'intrinsic', 'relation', 'reading-order', 'limit', 'keep']);

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" data-hsvg-version="2.0" data-hsvg-kind="screen">
+  <title>A roadster</title>
+  <g id="content" data-hsvg-layer="content">
+    <rect id="body" data-hsvg-kind="part" data-hsvg-pivot="100 60" data-hsvg-motion="scale-x 0.8..1.6" x="40" y="45" width="120" height="30" rx="8" fill="#1565c0"/>
+    <rect id="ember" data-hsvg-kind="part" x="40" y="45" width="20" height="30" rx="8" fill="#bf360c"/>
+    <rect id="roof" data-hsvg-kind="part" data-hsvg-motion="opacity 0..1" x="70" y="30" width="60" height="18" rx="6" fill="#263238"/>
+    <circle cx="65" cy="78" r="12" fill="#212121"/>
+    <circle cx="135" cy="78" r="12" fill="#212121"/>
+    <text id="headline" data-hsvg-kind="part" x="100" y="20" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#263238">Take the long road</text>
+  </g>
+</svg>

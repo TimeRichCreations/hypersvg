@@ -20,15 +20,15 @@ const web = (f) => read('engine', 'v2', 'web', f);
 // ---------- the list (spec 10.16) ----------
 // Each entry: the module the package's export map names, and its exports by label.
 export const ENTRIES = {
-  './asset': { file: 'engine/v2/web/asset-web.mjs', stable: ['mount', 'mountAsync', 'HyperSvgAsset', 'useSchemas', 'sharedSchemas', 'readAsset', 'VERSION', 'elementVersion'], experimental: ['repack'], internal: ['logicPort'] },
-  './asset-lean': { file: 'engine/v2/web/asset-lean.mjs', stable: ['mountAsync', 'HyperSvgAsset', 'useSchemas', 'sharedSchemas', 'VERSION', 'elementVersion'], experimental: [], internal: ['place', 'leanLoad', 'bundleCheck', 'logicPort'] },
+  './asset': { file: 'engine/v2/web/asset-web.mjs', stable: ['mount', 'mountAsync', 'HyperSvgAsset', 'useSchemas', 'sharedSchemas', 'readAsset', 'VERSION', 'elementVersion'], experimental: ['repack', 'check', 'stillOf', 'describe'], internal: ['logicPort'] },
+  './asset-lean': { file: 'engine/v2/web/asset-lean.mjs', stable: ['mountAsync', 'HyperSvgAsset', 'useSchemas', 'sharedSchemas', 'VERSION', 'elementVersion'], experimental: ['check'], internal: ['place', 'leanLoad', 'bundleCheck', 'readOnce', 'logicPort'] },
   './mount': { file: 'engine/v2/web/mount-web.mjs', stable: ['mount', 'VERSION'], experimental: ['aiPort', 'pagePort', 'modulePort'], internal: [] },
   './logic': { file: 'engine/v2/src/logic.mjs', stable: ['logic', 'fingerprint', 'fingerprintOf', 'stateDocument', 'canonicalJson'], experimental: ['readAsset', 'VERSION'], internal: [] },
   './frame-host': { file: 'engine/v2/web/frame-host.mjs', stable: ['connectFrame', 'frameToken'], experimental: [], internal: [] },
   './schemas': { file: 'engine/v2/schema/load.mjs', stable: ['loadSchemas'], experimental: [], internal: [] },
   './pack': { file: 'engine/v2/tools/pack.mjs', stable: ['pack', 'packAsset', 'PackError'], experimental: [],
     internal: ['AUDIO', 'CAPABILITY_CSP', 'KEEP_TOLERANCE', 'PLAYER_NOTICE', 'addonCode', 'addonPins', 'bakeLadder', 'bakePlans', 'bundle', 'capabilityModules', 'checkModuleBytes', 'contentSecurityPolicy', 'engineSizes', 'estimateMeasure', 'flattenKit', 'initNote', 'logicModules', 'packNotes', 'seatPrograms', 'sizeFindings'] },
-  './player': { file: 'engine/v2/web/player-web.mjs', stable: ['VERSION'], experimental: ['play'], internal: ['boot', 'useAudio', 'chooseFrame', 'learnFits', 'reducedUnder', 'linkWithoutHostLine'] },
+  './player': { file: 'engine/v2/web/player-web.mjs', stable: ['VERSION'], experimental: ['play'], internal: ['boot', 'useAudio', 'useIdle', 'drag', 'chooseFrame', 'learnFits', 'reducedUnder', 'linkWithoutHostLine'] },
 };
 // The schema files under ./schemas/*: core/ is stable, capabilities/ and addons/ are experimental.
 export const SCHEMA_FILES = {
@@ -37,8 +37,8 @@ export const SCHEMA_FILES = {
 };
 // The options of each call: [file, function name, which parameter], and the names by label.
 export const OPTIONS = {
-  'mount() of a package': { at: ['engine/v2/web/mount-checked.mjs', 'mountChecked', 2], stable: ['schemas', 'host', 'options', 'partition', 'onError', 'timeLimits', 'faultBox', 'nonce', 'clock', 'onMove'], experimental: ['theme', 'hostWords', 'colors', 'modules', 'capabilities', 'widgets', 'sleep', 'muted'], internal: ['test'] },
-  'HyperSVG mounts': { at: ['engine/v2/web/asset-lean.mjs', 'place', 3], also: [['engine/v2/web/asset-lean.mjs', 'mountAsync', 3]], stable: ['schemas', 'partition', 'onError', 'timeLimits', 'integrity', 'faultBox', 'nonce', 'clock', 'onMove'], experimental: ['theme', 'options', 'hostWords', 'addonBase', 'colors', 'fullPlayer', 'sleep', 'muted'], internal: ['test', 'modules'] },
+  'mount() of a package': { at: ['engine/v2/web/mount-checked.mjs', 'mountChecked', 2], stable: ['schemas', 'host', 'options', 'partition', 'onError', 'timeLimits', 'faultBox', 'nonce', 'clock', 'onMove'], experimental: ['theme', 'hostWords', 'colors', 'modules', 'capabilities', 'widgets', 'sleep', 'muted', 'controls', 'facing'], internal: ['test'] },
+  'HyperSVG mounts': { at: ['engine/v2/web/asset-lean.mjs', 'place', 3], also: [['engine/v2/web/asset-lean.mjs', 'mountAsync', 3]], stable: ['schemas', 'partition', 'onError', 'timeLimits', 'integrity', 'faultBox', 'nonce', 'clock', 'onMove'], experimental: ['theme', 'options', 'hostWords', 'addonBase', 'colors', 'fullPlayer', 'sleep', 'muted', 'controls', 'facing', 'loading'], internal: ['test', 'modules'] },
   'logic()': { at: ['engine/v2/src/logic.mjs', 'logic', 1], stable: ['schemas', 'clock', 'epochMs', 'onMove', 'host', 'options', 'storage', 'onError'], experimental: ['capabilities', 'modules'], internal: [] },
   'connectFrame()': { at: ['engine/v2/web/frame-host.mjs', 'connectFrame', 1], stable: ['channel', 'timeout', 'probe'], experimental: [], internal: [] },
   'pack()': { at: ['engine/v2/tools/pack.mjs', 'pack', 2], stable: [], experimental: ['host', 'allow', 'kits', 'test', 'acceptFindings'], internal: ['sizes', 'date'] },
@@ -46,7 +46,7 @@ export const OPTIONS = {
 export const HOST_API = {
   stable: ['on', 'read', 'set', 'emit', 'picture', 'timeLimits', 'pause', 'resume', 'paused', 'scene', 'restart', 'clearStorage', 'setPartition', 'destroy'],
   stableAsset: ['inputs', 'outputs'], // on HyperSVG mounts
-  experimental: ['place', 'seat', 'ladder', 'mute'],
+  experimental: ['place', 'seat', 'ladder', 'mute', 'colors', 'still', 'describe', 'bounds', 'facing'],
   internal: ['internal'],
 };
 export const FRAME_LINK = {
@@ -54,12 +54,12 @@ export const FRAME_LINK = {
   experimental: ['seat', 'ladder'],
 };
 export const ELEMENT = {
-  attributes: { stable: ['src', 'integrity', 'fault-box'], experimental: ['theme', 'addon-base', 'partition', 'colors'] },
-  members: { stable: ['ready', 'host', 'inputs', 'read', 'set', 'on', 'nonce'], staticStable: ['version'] },
-  events: { stable: ['hsvg:changed', 'hsvg:<output>', 'hsvg:error'] },
+  attributes: { stable: ['src', 'integrity', 'fault-box'], experimental: ['theme', 'addon-base', 'partition', 'colors', 'loading', 'controls', 'facing'] },
+  members: { stable: ['ready', 'host', 'inputs', 'read', 'set', 'on', 'nonce'], staticStable: ['version'], experimental: ['emit'] },
+  events: { stable: ['hsvg:changed', 'hsvg:settled', 'hsvg:<output>', 'hsvg:error'] },
   marks: { stable: ['data-hsvg-refused', 'data-hsvg-still'] },
 };
-export const OUTPUTS = { stable: ['entered', 'ended', 'openUrl', 'firstInput', 'hsvg.changed'], experimental: ['hookHealth'] };
+export const OUTPUTS = { stable: ['entered', 'ended', 'openUrl', 'firstInput', 'hsvg.changed', 'hsvg.settled'], experimental: ['hookHealth'] };
 export const MOVE_SOURCES = {
   stable: ['start', 'restart', 'clearStorage', 'activate', 'hold', 'snap', 'key', 'send', 'trigger', 'setInput', 'hostPicture', 'applySettings', 'setPause', 'setSize', 'setLanguage', 'motion', 'closeDialog', 'shellEvent', 'pick', 'firstInput'],
   // seatInput belongs to the seats add-on (D66).
@@ -68,6 +68,7 @@ export const MOVE_SOURCES = {
 export const CLI = {
   commands: ['init', 'check', 'test', 'pack', 'unpack', 'addon', '--version', '--help'],
   flags: { check: ['--json', '--review'], test: ['--quick', '--node-only', '--min-width', '--browser required', '--json', '--out'], pack: ['--asset', '--allow', '--test'], unpack: ['--force'], addon: ['new', 'check', 'digest', 'pin'] },
+  experimental: { pack: ['--types', '--shapes'] },
   internal: ['--only', '--paint', '--speed', '--baseline'],
 };
 export const PAGE = { stable: ['window.hsvg', 'window.hsvgReady', 'window.hsvgError'], internal: ['clock=manual', 'start', 'partition'] };
@@ -167,6 +168,8 @@ export const tests = {
     ok(/host\.inputs = /.test(web('asset-lean.mjs')) && /host\.outputs = /.test(web('asset-lean.mjs')), 'inputs() and outputs() on HyperSVG mounts');
     ok(/host\.place = /.test(web('place-web.mjs')), 'place(name) (experimental) on a page');
     ok(/state\.host\.ladder = /.test(web('player-web.mjs')), 'ladder() (experimental) on a page');
+    { const hc = read('engine', 'v2', 'src', 'host-colors.mjs'); ok(/host\.colors = /.test(hc) && /host\.still = /.test(hc) && /host\.describe = /.test(hc) && /checkColors\?\.attach\?\.\(/.test(web('player-web.mjs')), 'colors(), still() and describe() (experimental) on package and HyperSVG mounts'); }
+    ok(/host\.bounds = /.test(web('place-web.mjs')) && /host\.facing = /.test(web('facing-web.mjs')), 'bounds() and facing() (experimental) on a page');
     ok(typeof l.player === 'object' && typeof l.feed === 'function', 'logic() returns feed and the internal player');
   },
   '10.16: the frame link carries every stable call, on both sides'() {
@@ -185,15 +188,16 @@ export const tests = {
     const { HyperSvgAsset } = await import('../web/asset-lean.mjs');
     const proto = Object.getOwnPropertyNames(HyperSvgAsset.prototype);
     eq(missing(proto, ['host', 'inputs', 'read', 'set', 'on']), [], 'a stable member was removed or renamed');
+    eq(missing(proto, ELEMENT.members.experimental), [], 'a listed experimental member is gone; edit the list');
     ok(/this\.ready = /.test(src) && /this\.nonce/.test(src), 'ready and the nonce property');
     eq(HyperSvgAsset.version, VERSION, 'the static version');
-    ok(/_send\('changed'/.test(src) && /_send\(o\.name/.test(src) && /_send\('error'/.test(src), 'hsvg:changed, hsvg:<output> and hsvg:error');
+    ok(/_send\('changed'/.test(src) && /_send\('settled'/.test(src) && /_send\(o\.name/.test(src) && /_send\('error'/.test(src), 'hsvg:changed, hsvg:settled, hsvg:<output> and hsvg:error');
     ok(src.includes("'data-hsvg-refused'") && src.includes("'data-hsvg-still'"), 'data-hsvg-refused and data-hsvg-still');
   },
   '10.16: the built-in outputs and the move sources'() {
     eq(missing(HOST_OUTPUTS, OUTPUTS.stable.filter(n => !n.startsWith('hsvg.'))), [], 'a stable built-in output was removed or renamed');
     eq(missing(HOST_OUTPUTS, OUTPUTS.experimental), [], 'hookHealth (experimental)');
-    eq(listIn(read('engine', 'v2', 'src', 'host.mjs'), 'PREFIXED'), ['changed'], 'hsvg.changed');
+    eq(listIn(read('engine', 'v2', 'src', 'host.mjs'), 'PREFIXED'), ['changed', 'settled'], 'hsvg.changed and hsvg.settled (added for 2.0 final)');
     eq(missing(MOVES, MOVE_SOURCES.stable), [], 'a stable move source was removed or renamed');
     const table = read('spec', '2.0', '09-engine.md');
     for (const s of [...MOVE_SOURCES.stable, ...MOVE_SOURCES.experimental]) ok(table.includes(`| \`${s}\` |`), `9.6's table has ${s}`);
@@ -209,6 +213,10 @@ export const tests = {
     for (const [c, flags] of Object.entries(CLI.flags)) {
       const h = run(c, '--help');
       for (const f of flags) ok(h.stdout.includes(f), `${c} --help lists ${f}`);
+    }
+    for (const [c, flags] of Object.entries(CLI.experimental)) {
+      const h = run(c, '--help');
+      for (const f of flags) ok(h.stdout.includes(f), `${c} --help lists ${f} (experimental)`);
     }
     const v = run('--version');
     eq([v.status, v.stdout.trim()], [0, VERSION], '--version prints the version');
@@ -229,8 +237,9 @@ export const tests = {
       ...Object.keys(ENTRIES), ...Object.values(ENTRIES).flatMap(e => [...e.stable, ...e.experimental]),
       ...Object.values(OPTIONS).flatMap(o => [...o.stable, ...o.experimental, ...o.internal]),
       ...HOST_API.stable, ...HOST_API.experimental, ...FRAME_LINK.stable,
-      ...ELEMENT.attributes.stable, ...ELEMENT.attributes.experimental, 'hsvg:changed', 'hsvg:error', 'data-hsvg-refused',
+      ...ELEMENT.attributes.stable, ...ELEMENT.attributes.experimental, ...ELEMENT.members.experimental, ...ELEMENT.events.stable, 'data-hsvg-refused',
       ...OUTPUTS.stable, ...OUTPUTS.experimental, 'door', 'ai.arrive', 'seatInput', 'init', 'unpack', '--force', '--node-only', '--min-width',
+      ...Object.entries(CLI.experimental).flatMap(([c, flags]) => flags.map(f => `${c} ${f}`)),
       'window.hsvg', 'window.hsvgReady', 'window.hsvgError',
     ]);
     const absent = [...names].filter(n => !section.includes(`\`${n}`));

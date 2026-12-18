@@ -2,7 +2,8 @@
 // is E-WORD-RENAMED with the final form; the final marks check clean.
 import { checkDrawing } from '../schema/drawing-check.mjs';
 import { schemas, eq, ok } from './helpers.mjs';
-import { roleOf, sideOf, keepOf, boxOf } from '../src/marks.mjs';
+import { roleOf, boxOf } from '../src/marks.mjs';
+import { sideOf, keepOf } from '../src/mark-sides.mjs';
 import { Player } from '../src/story.mjs';
 import { Drawing } from '../src/drawing.mjs';
 import { checkExperience } from '../check/index.mjs';

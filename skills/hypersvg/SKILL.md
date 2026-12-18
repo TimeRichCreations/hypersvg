@@ -77,17 +77,22 @@ into a **HyperSVG** (one `.svg` for a web page) or an **Experience** (one offlin
 
 - **No code**: no `<script>`, no `onclick` or other event attributes, no outside addresses (`http:` images, links to
   other files). Gradients, clip paths, masks and `url(#id)` references inside the file are fine.
+- **No stylesheet**: no `<style>` element (`E-SVG-UNSAFE`). Paint with attributes (`fill="#d84315"`) or a `style`
+  attribute of plain declarations (`style="fill:#d84315"`): no `@import`, comments, positioning or `--custom`
+  properties. `class` is allowed but nothing reads it.
 - **Names**: two kinds. **Value names** (values, inputs, outputs, events) are camelCase with no dashes: `pickA`,
-  `nextLight`. **Ids** (parts, controls, options, clips, machines, states, scenes) are lower case with dashes:
-  `lamp-red`, `pick-a`. Each at most 48 characters. A block's ids are unique across kinds: a control and a clip
+  `nextLight`. **Ids** (parts, controls, options, clips, machines, states, scenes, slot names in `data-hsvg-slot`)
+  are lower case with dashes: `lamp-red`, `pick-a`, `lead-spot`. Each at most 48 characters. A block's ids are unique across kinds: a control and a clip
   cannot both be `wave` (`E-ID-DUPLICATE`).
 - **Formulas**: every value slot is a formula. **Text in a formula is in single quotes**: `"to": "'Done'"`,
   `"variant": "on ? 'on' : 'off'"`, `{"play": "'bell'", "as": "sound"}`. Only `text` and `label` bindings are plain
   words with `{{ formula }}` inside. Operators: `+ - * / %` (`+` also joins
   two strings), `=== !== < <= > >=`, `&& || !`, `a ? b : c`. Actions run in order; each sees the writes before it.
   Functions (the list is closed): `min max clamp floor ceil round pow sqrt exp log sin cos length at includes lookup
-  append filter count sum minBy fold sort range pick shuffle random active numberText formatNumber plural`
-  (`plural` needs a words file; write `n === 1 ? 'life' : 'lives'` instead).
+  append filter count sum minBy fold sort range pick shuffle random active numberText formatNumber plural remap`
+  (`plural` needs a words file; write `n === 1 ? 'life' : 'lives'` instead). `remap(x, inMin, inMax, outMin,
+  outMax)` maps a number from one range onto another, clamped; it is newer than `2.0.0-next.2`, so a HyperSVG that
+  calls it needs a newer player.
 - **Always write** the `kind` of every control, input and output, and `axis` on `move` bindings and sliders.
 - **Variants**: each direct child `<g>` of a part carries `data-hsvg-variant`; all but one have `display="none"`.
   On a control's part, `idle hover pressed selected focus disabled` belong to the engine: never bind them (`E-WRITER`).
@@ -115,7 +120,8 @@ into a **HyperSVG** (one `.svg` for a web page) or an **Experience** (one offlin
   `color` binding on a part around it (default `as` `marked`), e.g. `"color": "pick === 'teal' ? 'accent-2' :
   'accent'"`. `color` with `as` `fill` or `stroke` takes `#rrggbb`, never a role name. The roles' hex values live in
   `experience.json`: `"theme": "shop", "themes": {"shop": {"colorRoles": {...}}}` with all eight roles (`surface`,
-  `ink`, `accent`, `accent-2`, `muted`, `success`, `warning`, `danger`).
+  `ink`, `accent`, `accent-2`, `muted`, `success`, `warning`, `danger`). A page may pass its own colours: the player
+  drops only a role whose text or focus ring would lose contrast (`W-HOST-COLOR-CONTRAST`) and keeps the others.
 - **Values and inputs.** `values` holds a block's own state, in the scene (private to it) or in `experience.json`
   (shared by every scene, and the only values an experience output can read). `inputs` (`knob`, `content`,
   `trigger`) are what a page may set. A control may write a knob directly with `"value": "<knob>"`, but a `set`
@@ -125,22 +131,22 @@ into a **HyperSVG** (one `.svg` for a web page) or an **Experience** (one offlin
 
 ## The words, in one line each
 
-**Controls** (`kind`, plus `target`, `event`, `label`, `enabled` as a yes-or-no formula): `button`, `toggle` (writes
-a boolean `value`), `choice` (`options`, writes `value`), `slider` (`axis`, `range` = the handle's travel in drawing
-units from where it is drawn; the value's `minimum` and `maximum` map onto it; `positions` snaps it, else a drag
-gives round values (tenths for 10 to 100); `move` is in drawing units, not along `range`: draw the handle at the
-minimum, `"range": [0, L]`, bind `{"target": "handle", "move": "(v - min) / (max - min) * L", "axis": "x"}`
-(`W-CONTROL-STILL` gives it with your numbers); `valueText` with the unit,
-`"{{ round(v) }} km/h"`, or the browser pass warns `T-NO-VALUETEXT`), `dial` (`range` = degrees of turn such
-as `[-135, 135]`, mapped the same way; see Patterns), `drag` (`drops`, `accept`, `event`, `missEvent`, `snap`;
-see Patterns). When you hide a control with a `visible` binding, give it `"enabled"` with the same yes-or-no formula.
-**Actions**: `set` (`to`), `if` (`then`, `else`), `emit` (an event; `as` record or trigger), `play` (a clip; `as`
-sound), `stop`, `open`, `close` (a dialog), `call` (`player.setting`, `player.attach`, `player.openUrl`,
-`player.resetSaved`). **Bindings**: `text` (with `fit` to wrap in a box), `label`, `visible`, `variant`, `color`,
-`move` (`axis` x, y or route), `rotate`, `scale`, `opacity`, `draw` (a share 0 to 1). **Structure**: reactions (in
-`on`, with an optional `guard`; `"changed:<name>"` runs when a value or input changes, also when a page sets an
-input), `entry` (actions run when the block starts), `machines` (states, `after` timers, `active('state')`; an event transition has an
-`id`), `clips` (`tracks` of `[ms, value]` keys; `play` it), story `links` (between scenes), `uses` (a block in a slot).
+**Controls** (`kind`, plus `target`, `event`, `label`, `enabled` as a yes-or-no formula): `button`, `toggle` (writes a
+boolean `value`), `choice` (`options`, writes `value`), `slider` (`axis`, `range` = the handle's travel in drawing units
+from where it is drawn; the value's `minimum` and `maximum` map onto it; `positions` snaps it, else a drag gives round
+values (tenths for 10 to 100); draw the handle at the minimum: the player moves it along `range` from the value by
+itself, so write no binding for it (a binding of yours on that channel, or a clip on a slider's, wins, and must map the
+value itself: `move` is in drawing units, not along `range`); `valueText` with the unit, `"{{ round(v) }} km/h"`, or the
+browser pass warns `T-NO-VALUETEXT`), `dial` (`range` = degrees of turn such as `[-135, 135]`, mapped the same way; see
+Patterns), `drag` (`drops`, `accept`, `event`, `missEvent`, `snap`; see Patterns). When you hide a control with a
+`visible` binding, give it `"enabled"` with the same yes-or-no formula. **Actions**: `set` (`to`), `if` (`then`,
+`else`), `emit` (an event; `as` record or trigger), `play` (a clip; `as` sound), `stop`, `open`, `close` (a dialog),
+`call` (`player.setting`, `player.attach`, `player.openUrl`, `player.resetSaved`). **Bindings**: `text` (with `fit` to
+wrap in a box), `label`, `visible`, `variant`, `color`, `move` (`axis` x, y or route), `rotate`, `scale`, `opacity`,
+`draw` (a share 0 to 1). **Structure**: reactions (in `on`, with an optional `guard`; `"changed:<name>"` runs when a
+value or input changes, also when a page sets an input), `entry` (actions run when the block starts), `machines`
+(states, `after` timers, `active('state')`; an event transition has an `id`), `clips` (`tracks` of `[ms, value]` keys;
+`play` it), story `links` (between scenes), `uses` (a block in a slot).
 
 **Marks**: `data-hsvg-version` (root), `-kind` (`part`, `screen`, `component`), `-role`, `-label`, `-pivot`,
 `-motion`, `-follow`, `-variant`, `-color`, `-text-style`, `-layer` (`backdrop`, `content`, `overlay`,
@@ -153,12 +159,15 @@ input), `entry` (actions run when the block starts), `machines` (states, `after`
   `{"set": "n", "to": "(n + 1) % 3"}`. Or a `machine` with states and event transitions (each with an `id`).
 - **Show only when**: a `visible` binding with a yes-or-no formula.
 - **A dial or knob**: `"controls": {"temp": {"kind": "dial", "target": "knob", "value": "temperature", "range":
-  [-135, 135], "positions": 21, "label": "Temperature", "valueText": "{{ temperature }} °C"}}`, a binding
-  `{"target": "knob", "rotate": "(temperature - 10) / 20 * 270 - 135"}`, and on the part
-  `data-hsvg-pivot` at its centre and `data-hsvg-motion="rotate -135..135"`.
+  [-135, 135], "positions": 21, "label": "Temperature", "valueText": "{{ temperature }} °C"}}`, and on the part
+  `data-hsvg-pivot` at its centre and `data-hsvg-motion="rotate -135..135"`. The player turns the knob from the value
+  by itself; a `rotate` binding of your own (for a glide) replaces that and maps the value itself:
+  `{"target": "knob", "rotate": "(temperature - 10) / 20 * 270 - 135"}`.
 - **Animate**: `"clips": {"blink": {"durationMs": 3200, "loop": true, "tracks": [{"target": "eyes", "channel":
   "scale", "axis": "y", "keys": [[0, 1], [3000, 1], [3100, 0.1], [3200, 1]]}]}}`, started by `{"play": "blink"}` (in
-  `entry` to run from the start). The part lists the channel: `scale` with `axis` `y` is `scale-y 0.1..1`.
+  `entry` to run from the start). The part lists the channel: `scale` with `axis` `y` is `scale-y 0.1..1`. A loop
+  like this one (no `markers`, number keys only, moving, turning, scaling or fading parts, no scale below 0) is played
+  by the browser, so an idling piece costs the page almost nothing.
 - **Fill a gauge**: `{"target": "column", "scale": "temp / 50", "axis": "y"}`, with `data-hsvg-motion="scale-y 0..1"`
   and `data-hsvg-pivot` at the column's base.
 - **Speed that follows a value**: a clip's `speed` is read once, at `play`. For blades that turn as fast as a slider
@@ -178,6 +187,21 @@ input), `entry` (actions run when the block starts), `machines` (states, `after`
   "left", "to": "max(left - 1, 0)"}]}], "on": {"go": [{"id": "pause", "target": "idle"}]}}}}]`. A self-target repeats
   the timer. States may also have `entry` and `exit` actions. An `emit` needs an `outputs` entry only when the page
   should hear it.
+- **States inside states**: a state may hold `states` and an `initial`. An event is looked up in the active state,
+  then in each state around it, so one transition on the parent works from every child; leaving a state cancels the
+  timers inside it. `active('on')` is true in any child of `on`. From the guide's charger:
+  `"on": {"initial": "ready", "on": {"plugChanged": [{"id": "unplug", "guard": "!plugged", "target": "off"}]},
+  "states": {"ready": {...}, "charging": {...}, "full": {...}}}`.
+- **States that must never meet** (two machines): a guard `!active('moving')` keeps them apart on one transition
+  only. To have the checker prove it, add to the block's `rules` an entry with an `id`, `"kind": "interlock"` and
+  `"states": ["open", "moving"]`. A path that reaches both is the warning `W-INTERLOCK-PATH`; with
+  `"strength": "should"` it is the hint `H-INTERLOCK-PATH`. The file still checks and plays. The proof follows only
+  `active()` guards; a flag or any other value may pass at any step, so guard with `!active()` of the other state.
+- **One formula, many places**: name it once in `computed`, beside `values`, and read it like a value:
+  `"computed": {"chargeMs": "round(4000 / speed)"}`, then `"delayMs": "chargeMs"` and
+  `"text": "Full in {{ numberText(chargeMs / 1000, 1) }} s"`. It is worked out again only when a name it reads
+  changes, and nothing writes it. One that reads `elapsed` (or `now`) is worked out at every read, so read the clock
+  in a binding where you can.
 - **A sound**: `"audioSynths": {"click": {"wave": "sine", "from": 880, "to": 660, "durationMs": 90, "gain": 0.4}}`
   in `experience.json`, then `{"play": "'click'", "as": "sound"}`. Sound is never the only signal.
 - **Content as data** (a quiz, steps): one array value, and formulas that read it.
@@ -225,7 +249,15 @@ input), `entry` (actions run when the block starts), `machines` (states, `after`
 | `E-MOTION-RANGE` ... not proven | Wrap the binding's formula in `clamp(..., min, max)` |
 | `W-NAME-HIDES-LABEL` | Start the `label` with the words drawn on the control |
 | `W-KIND-MISSING` | Add `data-hsvg-kind="part"` to the element |
-| `W-CONTROL-STILL` | Add the binding the message gives: it maps the value onto the `range` |
+| `W-CONTROL-STILL` | A binding or clip moves the handle but does not read the value: remove it (the player moves the handle by itself), or map the value as the message shows. A clip that turns a dial's part is `E-WRITER` |
+| `W-MOTION-BOUNDS` (with `--review`) | A motion range can carry the part past the stage's edge: narrow the range or move the part inward |
+| `W-BLUR-MOVING` (with `--review`) | A blur or drop shadow sits on a moving part: put the soft shadow on a part that stays still |
+| `W-IDLE-JUMP` (with `--review`) | A looping clip started on entry jumps away from the drawing: start its first key at the drawn pose |
+| `W-TIMER-FAST` | A timer repeats in under 50 ms: give it 50 ms or more, or use a clip or a binding |
+| `W-ACTIVE-AMBIGUOUS` | Two machines share the state name that `active()` reads: rename one |
+| `W-INTERLOCK-PATH` | A path of events and timers reaches two states of an `interlock` rule together: guard the transitions with `!active()` of the other state |
+| `E-EVENT-LOOP` | Events, rows or inputs went round without end: the message names the lists, keys and inputs. Let a row send an event to its list's block instead of reading its own list |
+| `H-...` (a hint, after the count) | Optional: `H-FORMULA-REPEATED` (name the formula in `computed`), `H-COLOR-ROLE-FAINT` (put the accent on a part that shows at rest), `H-INTERLOCK-PATH` (two guarded states can still meet) |
 | `E-ID-DUPLICATE` | Two things in one block share an id: rename one (`wave` control, `arm-wave` clip) |
 | `E-WRITER` | A `variant` binding writes a control state (`idle`, `pressed`...): rename the variants |
 | `E-WRITE-INPUT` | A `set` wrote an input: declare a value under `values` and write that instead |
@@ -245,12 +277,23 @@ input), `entry` (actions run when the block starts), `machines` (states, `after`
   with each attribute setting the input of the same name:
 
   ```html
-  <script type="module" src="https://cdn.jsdelivr.net/npm/@hypersvg/core@2.0.0-next.2/engine/v2/web/asset-web.mjs"></script>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@hypersvg/core@2.0.0/engine/v2/web/asset-web.mjs"></script>
   <hypersvg-asset src="thermostat.svg" temperature="12"><img src="thermostat.svg" alt="A thermostat"></hypersvg-asset>
   ```
 
-  Serve the page over http or https. Text only: no sound files, pictures, fonts or add-ons (made sounds are fine).
+  Serve the page over http or https. Text only: no sound files, pictures, fonts or add-ons (made sounds are fine). A
+  camelCase knob such as `roofOpen` is set by the attribute `roof-open`. A page that holds the file's text passes it to
+  `mount(element, text, inputs, {schemas})`, or to `mountAsync` from `asset-lean.mjs`, with no address. A slider or dial
+  that writes a knob sends `hsvg:changed` at most once a frame while it is dragged (with `held: true`), then
+  `hsvg:settled` once at the release (or a moment after the last key): give it `positions` (or the knob a `step`) when a
+  page listens. `stillOf(text, {inputs})` from `asset-web.mjs` draws the first paint at those values as a plain SVG,
+  with no page; `describe(text)` lists name, size, inputs, outputs and colour roles. `facing="left"` mirrors the art
+  (text stays readable); the host's `restart({temperature: 20})` starts again with new inputs. When the files call
+  `remap` or hold an `interlock` rule, `pack --asset` writes and prints `minPlayer`: an older player refuses the file
+  (`E-ASSET`), so load a player at least that new. A stamp another tool adds inside `<metadata>` (such as content
+  credentials) is fine; add it before the page stores the file's `integrity` value. `pack --shapes` lists identical
+  shapes that could be shared with `<use>` and the bytes saved; it changes nothing (experimental).
 - **Experience** (`pack`): one `.html` a person opens on its own, offline. Holds everything.
 
 Read `GUIDE.md` (in your folder) for every word and mark with an example. Working folders are in
-`node_modules/@hypersvg/core/docs/guide/examples/` (`lamp`, `light`, `list`, `harbour`, `ad`).
+`node_modules/@hypersvg/core/docs/guide/examples/` (`lamp`, `light`, `list`, `harbour`, `ad`, `charger`).

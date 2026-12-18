@@ -14,10 +14,13 @@
 // plans.mjs (layout plans: limits, shares, items, root places and item boxes, 7.5) and stage.mjs (size binding targets,
 // 6.8, 5.10; input selectors, E-AXIS-INPUT, 7.1) and tiers.mjs (give-way steps in text fits, 7.6, 8.4) and richtext.mjs
 // (runs, text styles, richText fields and linked text parts, 6.8.1, 5.3.1, 7.7) and lines.mjs (spoken lines: word and
-// cue times, voices, the mouth, line fields and the captions rule, 6.11, 8.9) and seats.mjs (player seats: inputs,
+// cue times, voices, the mouth, line fields and the captions rule, 6.11, 8.9) and widgets.mjs (a form's range
+// items, E-WIDGET-RANGE, A6.1) and seats.mjs (player seats: inputs,
 // views, turns, the end, legal lists and programs, A4.1) and addons.mjs (the add-on door: folders, digests, code and
 // settings, chapter 12) and review.mjs (review findings files can decide: W-NAME-HIDES-LABEL, W-TEXT-SMALL; only with
-// opts.review, check.mjs --review).
+// opts.review, check.mjs --review) and machines.mjs (state names that active() reads in two machines,
+// W-ACTIVE-AMBIGUOUS, 5.14) and interlock.mjs (interlock rules and guarded interlocks, A11.1, 5.14) and hints.mjs
+// (repeated formulas, faint host colour roles). Hints (H- codes) are returned apart, as `hints`: they never fail a check.
 import { loadExperience } from '../src/load.mjs';
 import * as refs from './refs.mjs';
 import * as story from './story.mjs';
@@ -57,9 +60,12 @@ import { refineRenamed, refineAddonWords } from './renamed.mjs';
 import { optional } from './optional.mjs';
 import { absentAddons } from './absent.mjs';
 import * as cycles from './cycles.mjs';
+import * as machines from './machines.mjs';
 import * as sliders from './sliders.mjs';
 import * as review from './review.mjs';
 import * as lookalikes from './lookalikes.mjs';
+import * as interlock from './interlock.mjs';
+import * as hints from './hints.mjs';
 
 // The checker families of built-in add-ons (the AI flow, rich text, spoken lines) come with the add-ons' code: in the
 // core release they are absent, and an experience that needs one gets absentAddons' finding instead.
@@ -67,8 +73,9 @@ const at = (f) => new URL(f, import.meta.url).href;
 const ai = await optional(at('./ai.mjs'));
 const richtext = await optional(at('./richtext.mjs'));
 const lines = await optional(at('./lines.mjs'));
+const widgets = await optional(at('./widgets.mjs'));
 
-export const families = Object.fromEntries(Object.entries({ refs, story, resources, formula, rules, values, filters, budgets, paths, drawingRules, structure, packages, ai, frames, roles, writers, flow, words, paint, motion, kits, page, media, modules, plans, stage, tiers, richtext, lines, seats, live, addons, places, pivots, cycles, sliders, lookalikes, review }).filter(([, f]) => f));
+export const families = Object.fromEntries(Object.entries({ refs, story, resources, formula, rules, values, filters, budgets, paths, drawingRules, structure, packages, ai, frames, roles, writers, flow, words, paint, motion, kits, page, media, modules, plans, stage, tiers, richtext, lines, widgets, seats, live, addons, places, pivots, cycles, machines, sliders, lookalikes, interlock, hints, review }).filter(([, f]) => f));
 
 // source: {read(rel) -> string | null}; schemas: the spec's schemas. Returns {ok, diags, experience}.
 export function checkExperience(source, schemas, opts = {}) {
@@ -82,7 +89,9 @@ export function checkExperience(source, schemas, opts = {}) {
   // accepted by name (absent.mjs) and everything else is checked; pack.mjs refuses to pack it.
   diags.push(...absentAddons(loaded.experience));
   const report = (code, file, path, message) => diags.push({ file, code, path, message });
-  const ctx = { experience: loaded.experience, source, report, host: opts.host ?? null, strictPaint: opts.paint === true, opts };
+  const found = [];
+  const hint = (code, file, path, message) => found.push({ file, code, path, message });
+  const ctx = { experience: loaded.experience, source, report, hint, host: opts.host ?? null, strictPaint: opts.paint === true, opts };
   for (const [name, fam] of Object.entries(families)) {
     if (opts.only && !opts.only.includes(name)) continue;
     // The review findings (review.mjs) run when asked (check.mjs --review, test.mjs) or named in `only`: many
@@ -92,5 +101,5 @@ export function checkExperience(source, schemas, opts = {}) {
   }
   // A finding about what a preset added names the preset (D23, chapter 12).
   const named = namePresets(diags, loaded.experience.presetOrigins);
-  return { ok: named.length === 0, diags: named, experience: loaded.experience, budgets: ctx.budgets ?? [] };
+  return { ok: named.length === 0, diags: named, experience: loaded.experience, budgets: ctx.budgets ?? [], hints: found };
 }

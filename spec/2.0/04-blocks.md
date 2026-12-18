@@ -227,8 +227,19 @@ A **repeated use** is a use (`id`, `use`, `into`, `with`, 4.3) made once per row
 ]
 ```
 
-- `items` gives an array. `key` gives, for each row, a string in the id grammar (kebab-case, at most 48 characters).
-  `with` reads `item` and `index`. Duplicate keys fault. `E-ID-DUPLICATE` **[playing]**
+- `items` gives an array. `key` gives, for each row, a string, best in the id grammar (kebab-case, at most 48
+  characters). Keys read from data may be other strings, but a row's address carries its key (`one/answers[b]`), so a
+  key that is empty, holds `/`, `[` or `]`, or is `__proto__`, `prototype` or `constructor` (names no formula reads)
+  stops play. `E-ID-SHAPE` **[playing]** A `key` that gives an object, or a list of objects, never makes one, and the
+  checker refuses it. `E-ID-SHAPE` **[files]**
+  `with` reads `item` and `index`; `index` is the item's place in what `items` gives. Duplicate keys fault.
+  `E-ID-DUPLICATE` **[playing]**
+- **A list reads no rows.** `items` and `key` may not read `uses`, directly, through a computed value of the parent or
+  through a word whose `{{ }}` reads it (2.7), so what a list gives never depends on its own rows or on another use.
+  What a formula reads is the names it holds once parsed (5.6): a word inside quotes is text and is not read. To have
+  rows change their list, let a row send an event to the block that holds the list (`<use-id>.<event>`), whose actions
+  write what the list reads.
+  `E-CYCLE` **[files]**
 - A repeated use over a data table (`data.<name>`) takes the table's `maxRows` as the list's `maxItems`.
 - `into` names a repeat (5.10), or the place of an add-on's layout plan that repeats this use. In a
   repeat its direct child slots, in document order, hold the uses. Slot ids are the same
@@ -237,6 +248,41 @@ A **repeated use** is a use (`id`, `use`, `into`, `with`, 4.3) made once per row
 - A changed list keeps uses whose keys remain (moving them to their new slots), creates uses for new keys and removes
   uses for gone keys after their exit lists. Reordering never renames. A removed and re-added key starts with fresh
   `moment` values; `saved` values restore. **[playing]**
+- **Settling.** After every action list, and when a block starts, the change *settles* in two parts. The first part
+  only reads; the second runs actions. **[playing]**
+  1. *Read.* Every list is read and its rows matched by key: a row whose key is still given stays (and moves to its
+     new place), a row whose key is gone is taken off the list, and a new key gets a new row at its start states,
+     not started yet. Then the `with` of every use, rows included, is read, all inputs of a use at once, and again
+     in rounds until no input changes. No action runs in this part, so its result does not depend on the order of
+     the uses: a list or a `with` whose formula faults in a round is read again in the next, and the fault stands
+     only when a whole round changes nothing. A row taken off the list is gone from `uses.<id>` at once: a formula that names a key with no row
+     faults `E-FORMULA`, and `at(at(uses.answers, 'b', {}), 'score', 0)` gives the fallback; the checker refuses
+     the plain read (5.6.7). A new row's outputs
+     read its values as they start (their `initial`), with no machine state active yet.
+  2. *Run.* First every row taken off a list leaves: its machines' exit lists and its own exit list run, and it is
+     unmounted, lists in document order and the rows of a list last row first. Then the new rows start, lists in
+     document order and the rows of a list in list order: their uses, their entry, then their machines (9.5). Their
+     writes are checked and stored as usual and queue their `changed:` events, and each of their action lists is
+     followed by part 1 for the `with` of every use, but no list is read again inside this part.
+  3. If part 2 changed what a list gives, the settling goes back to part 1. Each such return is one action round and
+     counts as one event toward the 100-event cap (9.8); the `changed:` events that one settling queues count as one
+     event however many uses and rounds they come from. Rows that keep changing their own list fault `E-EVENT-LOOP`
+     instead of going round, and the fault names the lists and the keys that kept changing, with the last events
+     and the inputs that went round. A `with` that never
+     stops changing within part 1 faults `E-EVENT-LOOP` after 1,000 rounds (9.8), naming the uses whose inputs kept
+     changing.
+  A settling is part of the change that started it: nothing is drawn until it is done, so no row and no sibling is
+  ever drawn with a value that a later exit or entry of the same change writes. A fault anywhere in it rolls the
+  whole change back, as any fault does (9.2).
+  A key that is taken off and given back by two changes is two rows: the second starts fresh. As no list is read
+  while rows start or leave, a row always finishes its start before it can be taken off. A leaving row's declared
+  output events, sent from its exit lists, still reach the block that holds the list.
+- **Starting a block.** A block that starts mounts all its uses and their rows, all the way down, then settles as
+  above: part 1 sets every input from its `with` before any entry runs, so a use's entry sees its inputs as the start
+  sets them, whatever the order of the uses. Then each use, in declaration order, runs its start (its own uses'
+  starts, its entry, its machines), then the block runs its entry and its machines (5.15.1, 9.5). An output that
+  reads a value an entry sets, or a machine's state, changes when that entry or machine runs, and the `with` that
+  reads it is read again then: its use hears `changed:<input>` like any change.
 - Repeated uses are flat: a repeated use inside a repeated block is refused. `E-REPEAT-NESTED` **[files]**
 - Events from repeated uses arrive as `<use-id>.<event>` with `event.itemKey`. An `emit` as a trigger on a repeated use
   fires every row; to reach one row, add `"itemKey": "<formula>"` to that `emit`, outside the payload

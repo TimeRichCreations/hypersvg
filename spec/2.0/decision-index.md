@@ -120,7 +120,17 @@ tools. The numbers are not continuous: only the decisions that public files cite
   play file names its engine version. The guide's harbour asks for saved storage, and a play starts with a stored
   record.
 - **D65 Free host colours.** Added after `2.0.0-next.0`, experimental. A host passes colours for the experience's
-  colour roles at mount; they are checked against the contrast rules of a declared theme, all or nothing, and the
-  author's theme stays when they fail (7.7.1, 10.6).
+  colour roles at mount; each role that paints text or the focus ring is checked against the contrast rules of a
+  declared theme, a role that fails is dropped alone with a warning, and the author's colour stays for it (7.7.1, 10.6).
+  The check became role by role in D70.
 - **D66 Two labels settled.** Added after `2.0.0-next.0`. The host's `theme` pick on a package mount is experimental,
   and so is `seatInput`, the move of the `seats` add-on, which may still change in a minor version (10.16).
+- **D70 The 2.0 final fixes that change the format or the API.** Added after `2.0.0-next.2`. A HyperSVG's
+  `<metadata>` may hold other tools' items beside its record (2.13, 10.15). The record may name `minPlayer`, and an
+  older player refuses the file and shows its still picture; `remap` is the first formula function that needs it
+  (5.6.4). Host colours are checked role by role, and `colors(set)` changes them while playing (7.7.1). The `widgets`
+  form has a two-handle range item (A6.1), and a rich-text style may name a COLRv1 colour font; the checker reads every font resource as WOFF2 (2.6). A hint level
+  with `H-` codes never fails a check, and a rule of kind `interlock` proves that two machine states are never active
+  together (A11.1). Plain idle loops may run in the browser's own animations (6.7). Bindings are kept until a name they
+  read changes, and a page reads one HyperSVG once for many copies. Host notices are calmer: `hsvg.changed` at most once
+  a frame per input, `hsvg.settled` when a person lets go, and `emit` resolves when its clips end (10.6).

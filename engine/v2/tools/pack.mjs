@@ -1,8 +1,11 @@
 // The packer: turns a checked 2.0 experience folder into ONE offline HTML file (10.9) and its package.json (10.8).
 // API labels (spec 10.16, D63), as the package's ./pack: pack, packAsset and PackError are stable; pack()'s options
 // host, allow, kits, test and acceptFindings are experimental, sizes and date internal; every other export is internal.
-// Usage: node engine/v2/tools/pack.mjs <experience folder> <out folder> [--host <host-profile.json>] [--test] [--allow <add-on id>] [--kit <kit folder>] [--verbose]
-//        node engine/v2/tools/pack.mjs --asset <asset folder> <out folder>    (one HyperSVG, <out>/<id>.svg; prints its integrity value; D45, D56, packAsset)
+// Usage: node engine/v2/tools/pack.mjs <experience folder> <out folder> [--host <host-profile.json>] [--test] [--allow <add-on id>] [--kit <kit folder>] [--verbose] [--shapes]
+//        node engine/v2/tools/pack.mjs --asset <asset folder> <out folder> [--shapes] [--types]   (one HyperSVG, <out>/<id>.svg; prints its integrity value; D45, D56, packAsset)
+// --shapes (either form) lists the shapes of a drawing that could be shared with <use>, and the bytes each would save:
+// a hint, nothing is changed. --types (with --asset) also writes <out>/<id>.d.ts, the asset's contract (contract-types.mjs);
+// without --asset it is a usage error (exit 2). Both are experimental.
 // Writes <out>/<id>.html and <out>/package.json (a second experience packed into the same folder replaces its
 // package.json, and the packer says so). --verbose names the files left out (not reached); without it, they are
 // counted. Refuses (exit 1) when the checker finds an error (E-); warnings (W-) are printed and do not stop it. --accept-findings packs a folder with known errors anyway and lists them (for
@@ -55,7 +58,8 @@ import { moduleDigest } from '../modules/make-lock.mjs';
 import { addonSnapshot, importGraph, IMPORT_RE, EXPORT_DECL_RE, EXPORT_LIST_RE } from './addons.mjs';
 import { roleOf } from '../src/marks.mjs';
 import { makeAsset } from '../src/asset.mjs';
-import { ON_DEMAND, addonFile, usesSound } from '../src/on-demand.mjs';
+import { minPlayerOf } from '../src/min-player.mjs';
+import { ON_DEMAND, addonFile, usesSound, usesMotionPart, usesDrags } from '../src/on-demand.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..', '..', '..');
@@ -145,22 +149,30 @@ const stripKept = kept(256);
 // only when its experience uses sound, and its row is its own cost, at most capabilityBundleBytes, like a capability's.
 const coreSizes = {};
 export const AUDIO = path.join(ENGINE_DIR, 'web', 'audio-web.mjs');
-export function engineSizes(ids = [], pinned = [], { source = false, addons = [], sound = true } = {}) {
+// idle (added after 2.0.0-next.2): the motion page part (web/idle-web.mjs: idle loops, 6.7, and the move of a slider's
+// handle or a dial's part, 5.11) is not in the core either; a page carries it only when an experience has a clip that
+// may run as an idle loop, a slider or a dial, and its row is its own cost, like sound's.
+const IDLE = path.join(ENGINE_DIR, 'web', 'idle-web.mjs');
+// drags (added for 2.0 final): the code for controls a person drags (web/drag-web.mjs: calmer events, the pointer under
+// scaled pages) is not in the core either; a page carries it only when its experience has a slider, dial or drag item,
+// and its row is its own cost, like sound's.
+export const DRAG = path.join(ENGINE_DIR, 'web', 'drag-web.mjs');
+export function engineSizes(ids = [], pinned = [], { source = false, addons = [], sound = true, idle = true, drags = true } = {}) {
   const strip = !source;
-  const coreSize = (coreSizes[strip] ??= gz9(bundle(ENTRY, [], { strip }).defs));
+  const coreSize = (coreSizes[strip] ??= gz9(bundle(ENTRY, [], { strip, squeeze: strip }).defs));
   const core = { gzip9: coreSize, max: FORMAT.coreBundleBytes, over: coreSize > FORMAT.coreBundleBytes };
   const row = (id, file) => {
-    const gzip9 = gz9(bundle(ENTRY, [file], { strip }).defs) - coreSize;
+    const gzip9 = gz9(bundle(ENTRY, [file], { strip, squeeze: strip }).defs) - coreSize;
     return { id, gzip9, max: FORMAT.capabilityBundleBytes, over: gzip9 > FORMAT.capabilityBundleBytes };
   };
   const capabilities = capabilityModules(ids).map(({ id, file }) => row(id, file));
   const modules = logicModules(pinned).map(({ pinned: id, file }) => row(id, file));
   // An outside add-on's code (chapter 12): its own cost, each at most capabilityBundleBytes.
   const addonRows = addons.map(({ pinned: id, file, texts }) => {
-    const gzip9 = gz9(bundle(ENTRY, [file], { strip, texts }).defs) - coreSize;
+    const gzip9 = gz9(bundle(ENTRY, [file], { strip, squeeze: strip, texts }).defs) - coreSize;
     return { id, gzip9, max: FORMAT.capabilityBundleBytes, over: gzip9 > FORMAT.capabilityBundleBytes };
   });
-  return { core, capabilities, modules, addons: addonRows, ...(sound ? { sound: row('sound', AUDIO) } : {}) };
+  return { core, capabilities, modules, addons: addonRows, ...(sound ? { sound: row('sound', AUDIO) } : {}), ...(idle ? { idle: row('idle', IDLE) } : {}), ...(drags ? { drags: row('drags', DRAG) } : {}) };
 }
 // The findings for sizes over their limits, shaped as the checker's: code E-ENGINE-SIZE (10.11), and `limit`, the
 // limit's id in limits.json.
@@ -169,6 +181,8 @@ export function sizeFindings(sizes) {
   if (sizes.core.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'coreBundleBytes', file: 'engine', path: 'core', message: `the core player's bundle is ${sizes.core.gzip9} bytes gzip 9, over coreBundleBytes ${sizes.core.max} (10.11)` });
   for (const c of sizes.capabilities) if (c.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'capabilityBundleBytes', file: 'engine', path: `capabilities/${c.id}`, message: `the ${c.id} capability module adds ${c.gzip9} bytes gzip 9, over capabilityBundleBytes ${c.max} (10.11)` });
   for (const a of sizes.addons || []) if (a.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'capabilityBundleBytes', file: 'engine', path: `addons/${a.id}`, message: `the add-on ${a.id} adds ${a.gzip9} bytes gzip 9, over capabilityBundleBytes ${a.max} (10.11, 12): make its code smaller` });
+  if (sizes.idle?.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'capabilityBundleBytes', file: 'engine', path: 'idle', message: `the idle-loop code adds ${sizes.idle.gzip9} bytes gzip 9, over capabilityBundleBytes ${sizes.idle.max} (10.11)` });
+  if (sizes.drags?.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'capabilityBundleBytes', file: 'engine', path: 'drags', message: `the code for dragged controls adds ${sizes.drags.gzip9} bytes gzip 9, over capabilityBundleBytes ${sizes.drags.max} (10.11)` });
   if (sizes.sound?.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'capabilityBundleBytes', file: 'engine', path: 'sound', message: `the audio code adds ${sizes.sound.gzip9} bytes gzip 9, over capabilityBundleBytes ${sizes.sound.max} (10.11)` });
   for (const m of sizes.modules || []) if (m.over) out.push({ code: 'E-ENGINE-SIZE', limit: 'capabilityBundleBytes', file: 'engine', path: `modules/${m.id}`, message: `the logic module ${m.id} adds ${m.gzip9} bytes gzip 9, over capabilityBundleBytes ${m.max} (10.11)` });
   return out;
@@ -266,7 +280,7 @@ const __hsvgConfined = (function () {
 // Without dynamic, nothing is rewritten and the output is what it was before the option existed.
 const DYNAMIC_IMPORT_RE = /(^|[^.\w$])import\s*\(\s*(['"])(\.\.?\/[^'"\n]+)\2\s*\)/g;
 const DYNAMIC_MARK = (k) => `__hsvgDynamic${k}__`;
-export function bundle(entryFile, extraFiles = [], { strip = true, confined = [], labels = {}, texts = {}, dynamic = null } = {}) {
+export function bundle(entryFile, extraFiles = [], { strip = true, squeeze = false, confined = [], labels = {}, texts = {}, dynamic = null } = {}) {
   const loads = []; // dynamic: [{file, spec, target}] in the order met; DYNAMIC_MARK(k) stands in the body for loads[k]
   const shut = new Set(confined.map(f => path.resolve(f)));
   const given = new Map(Object.entries(texts).map(([f, t]) => [path.resolve(f), t]));
@@ -285,7 +299,7 @@ export function bundle(entryFile, extraFiles = [], { strip = true, confined = []
     // The production build (10.11): the engine's comments stay in its source files; a logic module ships as reviewed.
     if (strip && file.startsWith(ENGINE_DIR + path.sep) && !file.startsWith(MODULES_DIR + path.sep) && !file.startsWith(ADDONS_DIR + path.sep)) {
       const text = src;
-      try { src = stripKept(text, () => stripComments(text)); } catch (e) { throw new PackError(`${rel}: ${e.message}`); }
+      try { src = stripKept(squeeze ? `\0${text}` : text, () => stripComments(text, { indent: !squeeze })); } catch (e) { throw new PackError(`${rel}: ${e.message}`); }
     }
     // A logic module's loops and function bodies are metered (tools/meter.mjs, Q1c finding 6): its time budget holds
     // even if it never calls step(). Its reviewed text is otherwise carried as it is.
@@ -883,8 +897,12 @@ export async function pack(expDir, outDir, { acceptFindings = false, host = null
   // The engine's size limits (10.11), on the core and the capability modules this page carries.
   // Sound (added after 2.0.0-next.0): the audio code only when a document declares a sound resource or a made sound.
   const e = result.experience;
-  const sound = e ? usesSound([e.doc, e.shell?.doc, ...Object.values(e.scenes || {}).map(b => b.doc), ...Object.values(e.blocks || {}).map(b => b.doc)]) : true;
-  const sizes = givenSizes ?? engineSizes(caps.map(c => c.id), logic.map(m => m.pinned), { addons: outside.list, sound }); // sizes: given by a test only
+  const docs = e ? [e.doc, e.shell?.doc, ...Object.values(e.scenes || {}).map(b => b.doc), ...Object.values(e.blocks || {}).map(b => b.doc)] : null;
+  const sound = docs ? usesSound(docs) : true;
+  const idle = docs ? usesMotionPart(docs) : true; // the motion page part only for an idle loop (6.7), a slider or a dial (5.11)
+  // The code for dragged controls (added for 2.0 final) only when a scene, component or shell has a slider, dial or drag.
+  const drags = e ? usesDrags([e.shell?.doc, ...Object.values(e.scenes || {}).map(b => b.doc), ...Object.values(e.blocks || {}).map(b => b.doc)]) : true;
+  const sizes = givenSizes ?? engineSizes(caps.map(c => c.id), logic.map(m => m.pinned), { addons: outside.list, sound, idle, drags }); // sizes: given by a test only
   const oversize = sizeFindings(sizes);
   // The core, a capability or a module over its cap refuses (D18, D19: the core's cap is a refusal again).
   if (oversize.length && !acceptFindings) throw new PackError(`refusing to pack: the engine is over its size limits (10.11)`, oversize);
@@ -892,8 +910,8 @@ export async function pack(expDir, outDir, { acceptFindings = false, host = null
   // A kit experience is flattened into the form the player plays (D19): the page carries no kit loader.
   const kitted = kit || picked.length ? flattenKit(texts) : null;
   const withDoor = outside.list.length > 0;
-  const extra = [...(sound ? [AUDIO] : []), ...caps.map(c => c.file), ...logic.map(m => m.file), ...outside.list.map(a => a.file), ...(withDoor ? [ADDON_DOOR] : []), ...(logic.length || withDoor ? [MODULE_PORT] : [])];
-  const bundled = bundle(ENTRY, extra, { confined: outside.list.filter(a => a.kind === 'module').flatMap(a => a.files), labels: Object.fromEntries(outside.list.flatMap(a => a.labels)), texts: Object.assign({}, ...outside.list.map(a => a.texts)) });
+  const extra = [...(sound ? [AUDIO] : []), ...(idle ? [IDLE] : []), ...(drags ? [DRAG] : []), ...caps.map(c => c.file), ...logic.map(m => m.file), ...outside.list.map(a => a.file), ...(withDoor ? [ADDON_DOOR] : []), ...(logic.length || withDoor ? [MODULE_PORT] : [])];
+  const bundled = bundle(ENTRY, extra, { squeeze: true, confined: outside.list.filter(a => a.kind === 'module').flatMap(a => a.files), labels: Object.fromEntries(outside.list.flatMap(a => a.labels)), texts: Object.assign({}, ...outside.list.map(a => a.texts)) });
   const nOf = (file) => bundled.extras[extra.indexOf(file)];
   // Each outside add-on registers with the digest the packer hashed (src/addon-door.mjs).
   const addonLines = outside.list.map(a => `req(${nOf(ADDON_DOOR)}).registerAddon({ manifest: ${scriptJson(a.manifest)}, digest: ${scriptJson(a.digest)}, code: req(${nOf(a.file)}) });`);
@@ -966,7 +984,7 @@ ${accepted.length ? `${findingsNotice(accepted)}\n` : ''}<script>${script}</scri
     fs.writeFileSync(path.join(ev, 'index.json'), JSON.stringify({ receipts: baked.receipts.map(r => ({ id: r.id, run: r.run, subject: r.subject, digest: r.digest, status: r.status })) }, null, 2) + '\n');
   }
   return { htmlPath, packagePath, bytes: Buffer.byteLength(html), engineBytes: Buffer.byteLength(bundled.defs), members: Object.keys(members).length, id, csp,
-    modules: bundled.files.length, files: bundled.files, sound, capabilities: caps.map(c => c.id), logicModules: logic.map(m => m.pinned), addons: outside.list.map(a => a.pinned), sizes, findings: [...result.diags, ...oversize], accepted,
+    modules: bundled.files.length, files: bundled.files, sound, idle, drags, capabilities: caps.map(c => c.id), logicModules: logic.map(m => m.pinned), addons: outside.list.map(a => a.pinned), sizes, findings: [...result.diags, ...oversize], accepted,
     baked: { members: Object.keys(baked.texts).sort(), receipts: baked.receipts, skipped: baked.skipped }, kitted: !!kitted, leftOut, replacedPackage };
 }
 
@@ -1044,8 +1062,11 @@ export async function packAsset(expDir, outDir) {
   if (typeof sceneFile !== 'string' || typeof sceneDoc?.drawing !== 'string') refuse('its start scene has no drawing to show');
   const drawing = path.posix.normalize(path.posix.join(path.posix.dirname(sceneFile), sceneDoc.drawing));
   if (!(drawing in texts)) refuse(`its drawing ${drawing} is not a file of the folder`);
+  // The lowest player the asset needs (added after 2.0.0-next.2, src/min-player.mjs): written in the record as
+  // minPlayer when it uses something newer than 2.0.0-next.2, so an older player refuses it with a clear message.
+  const minPlayer = minPlayerOf(texts);
   let svg;
-  try { svg = makeAsset({ id, drawing, files: texts }); } catch (e) { refuse(e.message); }
+  try { svg = makeAsset({ id, drawing, files: texts, minPlayer }); } catch (e) { refuse(e.message); }
   const bytes = Buffer.byteLength(svg);
   if (bytes > FORMAT.dataBytesEach) refuse(`the HyperSVG would be ${bytes} bytes, more than dataBytesEach (${FORMAT.dataBytesEach})`);
   fs.mkdirSync(outDir, { recursive: true });
@@ -1054,7 +1075,7 @@ export async function packAsset(expDir, outDir) {
   const leftOut = all.filter(f => !(f in texts));
   // The file's integrity value (D56): the browser's Subresource Integrity form, for a host to store after this check.
   const integrity = `sha256-${crypto.createHash('sha256').update(svg, 'utf8').digest('base64')}`;
-  return { svgPath, bytes, id, drawing, members: Object.keys(texts).length, findings: result.diags, leftOut, start, scenes: Object.keys(exp.doc.story?.scenes || {}).length, integrity };
+  return { svgPath, bytes, id, drawing, members: Object.keys(texts).length, findings: result.diags, leftOut, start, scenes: Object.keys(exp.doc.story?.scenes || {}).length, integrity, minPlayer };
 }
 
 // The id of another experience whose package.json is in the out folder (F1a item 7): a second pack into one folder
@@ -1084,7 +1105,81 @@ async function findingLines(diags, dir, kits) {
   return describe(diags, source).map(d => findingLine({ ...d, file: d.file ?? '' }));
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Shared shapes, a hint (pack --shapes): shapes of one drawing that are the same after normalising (element, path
+// data and every attribute but id, transform and data-hsvg-* marks), and the bytes each group would save as one shape
+// in <defs> and a <use> per copy. Only a hint: the packer never changes a drawing. A <use> copy shows the shared shape
+// as it is, so a copy cannot take its own colour role or motion; only the author knows whether copies must differ.
+// Copies in different colour roles (their own data-hsvg-color or the one a group gives them, 6.2.3) are never one
+// shape: each role is its own group, and the line names the role the shared shape would keep.
+// ---------------------------------------------------------------------------------------------------------------
+const SHAPE_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
+const NOT_DRAWN = new Set(['defs', 'symbol', 'clipPath', 'mask', 'pattern', 'marker', 'linearGradient', 'radialGradient', 'filter', 'metadata']);
+const SHAPE_TOKEN = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<![^>]*>|<\/([A-Za-z][\w:.-]*)\s*>|<([A-Za-z][\w:.-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g;
+const SHAPE_ATTR = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+const NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/;
+// Kept on each <use> copy: its own name, place and marks. Copies that differ only there are the same shape, except
+// the colour role (data-hsvg-color), which the shared shape keeps for every copy.
+const ownAttr = (k) => k === 'id' || k === 'transform' || (k.startsWith('data-hsvg-') && k !== 'data-hsvg-color');
+function sameValue(k, v) {
+  const s = String(v).trim().replace(/\s+/g, ' ');
+  if (k === 'd' || k === 'points') return (s.match(new RegExp(`[A-DF-Za-df-z]|${NUMBER.source}`, 'g')) || []).map(t => (NUMBER.test(t) ? String(Number(t)) : t)).join(' ');
+  if (k === 'style') return s.split(';').map(x => x.trim().replace(/\s*:\s*/, ':')).filter(Boolean).sort().join(';');
+  if (new RegExp(`^${NUMBER.source}$`).test(s)) return String(Number(s));
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s.toLowerCase() : s;
+}
+// The groups of one drawing, largest saving first: [{tag, role, count, names, saves}] (role: the colour role the
+// copies share, or null). Groups that save under minSaves bytes are left out.
+export function sharedShapes(svg, { minSaves = 16 } = {}) {
+  const text = String(svg);
+  const groups = new Map();
+  const stack = [];
+  for (const m of text.matchAll(SHAPE_TOKEN)) {
+    const [raw, close, name, attrText = '', self] = m;
+    if (close) { const at = stack.findLastIndex(x => x.name === close); if (at >= 0) stack.length = at; continue; }
+    if (!name) continue;
+    const attrs = [...attrText.matchAll(SHAPE_ATTR)].map(a => [a[1], a[2] ?? a[3]]);
+    const role = attrs.find(([k]) => k === 'data-hsvg-color')?.[1]?.trim().replace(/\s+/g, ' ') || stack.at(-1)?.role || null;
+    if (!self) { stack.push({ name, role }); continue; }
+    if (!SHAPE_TAGS.has(name) || stack.some(x => NOT_DRAWN.has(x.name))) continue;
+    const shared = attrs.filter(([k]) => !ownAttr(k) && k !== 'data-hsvg-color').map(([k, v]) => [k, sameValue(k, v)]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    if (!shared.length) continue;
+    const key = `${name} ${role} ${JSON.stringify(shared)}`;
+    if (!groups.has(key)) groups.set(key, { tag: name, role, shared: role ? [...shared, ['data-hsvg-color', role]] : shared, copies: [] });
+    const id = attrs.find(([k]) => k === 'id')?.[1];
+    groups.get(key).copies.push({ raw, own: attrs.filter(([k]) => ownAttr(k)), name: id ? `#${id}` : `line ${text.slice(0, m.index).split('\n').length}` });
+  }
+  const attrsText = (list) => list.map(([k, v]) => ` ${k}="${v}"`).join('');
+  const out = [];
+  for (const g of groups.values()) {
+    if (g.copies.length < 2) continue;
+    const before = g.copies.reduce((n, c) => n + Buffer.byteLength(c.raw), 0);
+    const after = Buffer.byteLength(`<${g.tag} id="s1"${attrsText(g.shared)}/>`) + g.copies.reduce((n, c) => n + Buffer.byteLength(`<use href="#s1"${attrsText(c.own)}/>`), 0);
+    if (before - after >= minSaves) out.push({ tag: g.tag, role: g.role, count: g.copies.length, names: g.copies.map(c => c.name), saves: before - after });
+  }
+  return out.sort((a, b) => b.saves - a.saves || b.count - a.count);
+}
+// The hint's lines for the drawings a pack reached (paths relative to dir), at most `most` groups.
+export function sharedShapeLines(dir, files, { most = 20 } = {}) {
+  const found = [];
+  for (const rel of [...files].filter(f => f.endsWith('.svg')).sort()) {
+    let text;
+    try { text = fs.readFileSync(path.join(dir, ...rel.split('/')), 'utf8'); } catch { continue; }
+    for (const g of sharedShapes(text)) found.push({ rel, ...g });
+  }
+  if (!found.length) return ['shared shapes: none (no two shapes of a drawing are the same)'];
+  found.sort((a, b) => b.saves - a.saves);
+  const names = (g) => (g.names.length > 6 ? `${g.names.slice(0, 6).join(', ')} and ${g.names.length - 6} more` : g.names.join(', '));
+  return [`shared shapes (a hint; nothing was changed): ${found.length} ${found.length === 1 ? 'group' : 'groups'} of identical shapes, about ${found.reduce((n, g) => n + g.saves, 0)} bytes in all`,
+    ...found.slice(0, most).map(g => `  ${g.rel}: ${g.count} identical <${g.tag}>${g.role ? ` in the colour role ${g.role}` : ''} (${names(g)}) would save about ${g.saves} bytes as one shape in <defs> and a <use> for each`),
+    ...(found.length > most ? [`  and ${found.length - most} more groups`] : []),
+    '  A <use> copy shows the shared shape as it is: it cannot take its own colour role or motion. Shapes in different colour roles are listed apart. Share only shapes that never need to differ; the choice is yours.'];
+}
+// The drawings of the folder a pack reached: its .svg files that are not left out.
+const reachedDrawings = (dir, r) => listFiles(path.resolve(dir)).filter(f => f.endsWith('.svg') && !hidden(f) && !(r.leftOut || []).includes(f));
+
 // Command line.
+const USAGE = 'usage: node engine/v2/tools/pack.mjs <experience folder> <out folder> [--host <host-profile.json>] [--test] [--allow <add-on id>] [--kit <kit folder>] [--verbose] [--shapes]\n       node engine/v2/tools/pack.mjs --asset <asset folder> <out folder> [--shapes] [--types]';
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const hi = args.indexOf('--host');
@@ -1097,7 +1192,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const [exp, out] = args.filter(a => !a.startsWith('--'));
   // --asset: one HyperSVG, <out>/<id>.svg (D45); unpack.mjs gives the folder back.
   if (args.includes('--asset')) {
-    if (!exp || !out) { console.log('usage: node engine/v2/tools/pack.mjs --asset <asset folder> <out folder>'); process.exit(2); }
+    if (!exp || !out) { console.log(USAGE); process.exit(2); }
     try {
       const r = await packAsset(exp, path.resolve(out));
       for (const line of await findingLines(r.findings, exp, {})) console.log(line);
@@ -1105,7 +1200,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log(`${r.bytes} bytes, ${r.members} members; it shows ${r.drawing}`);
       if (r.scenes > 1) console.log(`its still picture is the start scene, ${r.start}: an <img> or a design tool shows only that scene. All ${r.scenes} scenes play where a page places it with the player`);
       console.log(`integrity ${r.integrity}`);
+      if (r.minPlayer) console.log(`it needs player ${r.minPlayer} or newer (minPlayer): an older player refuses it and shows its still picture`);
       for (const line of packNotes(r, args.includes('--verbose'), 'asset')) console.log(line);
+      if (args.includes('--shapes')) for (const line of sharedShapeLines(exp, reachedDrawings(exp, r))) console.log(line);
+      // --types: <out>/<id>.d.ts, the asset's contract for TypeScript (tools/contract-types.mjs).
+      if (args.includes('--types')) {
+        const { contractTypes, checkedContract } = await import('./contract-types.mjs');
+        const file = path.join(path.resolve(out), `${r.id}.d.ts`);
+        fs.writeFileSync(file, contractTypes(await checkedContract(exp)));
+        console.log(`wrote ${file}`);
+      }
     } catch (e) {
       if (!(e instanceof PackError)) throw e;
       for (const line of await findingLines(e.diags.slice(0, 200), exp, {})) console.log(line);
@@ -1114,9 +1218,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     process.exit(0);
   }
+  // --types makes the .d.ts of a HyperSVG: an Experience page has none.
+  if (args.includes('--types')) { console.log(`--types needs --asset: only a HyperSVG has a contract file (<out>/<id>.d.ts)\n${USAGE}`); process.exit(2); }
   const acceptFindings = args.includes('--accept-findings');
   const test = args.includes('--test');
-  if (!exp || !out || (hi >= 0 && !hostFile)) { console.log('usage: node engine/v2/tools/pack.mjs <experience folder> <out folder> [--host <host-profile.json>] [--test] [--allow <add-on id>] [--kit <kit folder>] [--verbose]\n       node engine/v2/tools/pack.mjs --asset <asset folder> <out folder>'); process.exit(2); }
+  if (!exp || !out || (hi >= 0 && !hostFile)) { console.log(USAGE); process.exit(2); }
   try {
     const r = await pack(exp, path.resolve(out), { acceptFindings, test, allow, kits, host: hostFile ? fs.readFileSync(path.resolve(hostFile), 'utf8') : null });
     for (const line of await findingLines(r.findings, exp, kits)) console.log(line);
@@ -1130,6 +1236,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (r.baked.receipts.length) console.log(`baked layout plans: ${r.baked.receipts.map(x => `${x.subject} ${x.selected.size} ${x.status}`).join(', ')}`);
     for (const x of r.baked.skipped) console.log(`not baked: ${x.subject} ${x.size}: ${x.reason}`);
     for (const line of packNotes(r, args.includes('--verbose'))) console.log(line);
+    if (args.includes('--shapes')) for (const line of sharedShapeLines(exp, reachedDrawings(exp, r))) console.log(line);
   } catch (e) {
     if (!(e instanceof PackError)) throw e;
     for (const line of await findingLines(e.diags.slice(0, 200), exp, kits)) console.log(line);

@@ -29,18 +29,6 @@ export function channelOf(o) {
     default: return null;
   }
 }
-// What a binding writes on its part, for the one-writer rule (9.3): its channel, or its own property (text, visible,
-// look, picture, icon, color, size, points). A colour binding with a role writes only that role. null for a label.
-export function propOf(b) {
-  const w = wordOf(b);
-  const ch = channelOf(b);
-  if (ch) return ch;
-  if (w === 'variant') return b.as;
-  if (w === 'color') return b.role ? `color:${b.role}` : 'color';
-  if (w === 'scale') return 'size';
-  if (w === 'draw') return 'points';
-  return w === 'text' || w === 'visible' ? w : null;
-}
 // A scale on axis x whose value can only be -1 or 1 faces the part left or right (6.8): a choice, not motion, so it
 // needs no motion range and still follows its value under reduced motion.
 const mirrors = new WeakMap();
@@ -58,3 +46,4 @@ export function isMirror(b) {
   mirrors.set(b, r);
   return r;
 }
+

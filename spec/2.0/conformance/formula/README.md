@@ -14,7 +14,7 @@ One file per area:
 |---|---|
 | `arithmetic.json` | `+ - * /`, unary signs, number literals, precedence, division by zero, overflow |
 | `comparison.json` | `=== !== < <= > >=`, `&& \|\| !`, `? :`, laziness, no truthiness |
-| `rounding.json` | `floor`, `ceil`, `round` (ties toward +infinity), `clamp`, `min`, `max` |
+| `rounding.json` | `floor`, `ceil`, `round` (ties toward +infinity), `clamp`, `remap`, `min`, `max` |
 | `remainder.json` | `%`, the truncated remainder, with negatives and non-integers |
 | `random.json` | `pick`, `shuffle`, `random` and the mixer `mix(seed)`, with negative, fractional and very large seeds |
 | `text.json` | strings, escapes, joining with `+`, `length` and index by code point, templates |

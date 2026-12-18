@@ -6,6 +6,7 @@ import { loadExperience, folderSource } from '../src/load.mjs';
 import { logic, stateDocument } from '../src/logic.mjs';
 import { MOVES } from '../src/runtime.mjs';
 import * as hostModule from '../src/host.mjs';
+import * as portsModule from '../src/host-ports.mjs';
 import { errorDetail } from '../src/error-detail.mjs';
 import * as mountEntry from '../web/mount-web.mjs';
 import { checkExperience } from '../check/index.mjs';
@@ -55,7 +56,7 @@ export const tests = {
   'the host ports aiPort, pagePort and modulePort are exported from ./mount (experimental)'() {
     for (const n of ['aiPort', 'pagePort', 'modulePort']) {
       eq(typeof mountEntry[n], 'function', `${n} is exported from mount-web.mjs`);
-      ok(mountEntry[n] === hostModule[n], `${n} is the port of src/host.mjs`);
+      ok(mountEntry[n] === (hostModule[n] ?? portsModule[n]), `${n} is the port of src/host.mjs or src/host-ports.mjs`);
     }
     eq(mountEntry.aiPort({ 'browser-ai': async () => 'hi' }).kind, 'ai-port');
   },

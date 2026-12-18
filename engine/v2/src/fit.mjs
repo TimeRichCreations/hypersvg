@@ -12,6 +12,7 @@
 // - Exact replay: the drawn content is left exactly as drawn, when the drawn text fits its region across. A drawn
 //   sample that runs past the region's left or right edge is fitted like any other text (C1 gap 1).
 const NS = 'http://www.w3.org/2000/svg';
+const plain = (s) => String(s).replace(/\s+/g, ' ').trim();
 
 export function fontSizes(max, min) {
   max = Math.floor(max); min = Math.ceil(min);
@@ -63,25 +64,13 @@ export function searchFit(value, fit, drawnPx, measure, room, height) {
 
 // textEl: the <text>; regionEl: the region <rect>; drawn: {nodes, fontPx} as first drawn. Returns the outcome.
 export function fitText(textEl, regionEl, value, fit, drawn) {
-  const win = textEl.ownerDocument.defaultView;
-  const plain = (s) => String(s).replace(/\s+/g, ' ').trim();
   const sample = plain(value) === plain(drawn.text);
   if (sample) restore(textEl, drawn);
-  const b = regionEl.getBBox();
-  const m = textEl.getCTM().inverse().multiply(regionEl.getCTM());
-  const pts = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(([x, y]) => new win.DOMPoint(x, y).matrixTransform(m));
-  const rx = Math.min(...pts.map(p => p.x)); const ry = Math.min(...pts.map(p => p.y));
-  const rw = Math.max(...pts.map(p => p.x)) - rx; const rh = Math.max(...pts.map(p => p.y)) - ry;
-  if (!(rw > 0 && rh > 0)) return null; // not laid out yet: try again at the next paint (a sample shows as drawn)
-  if (sample && sampleFits(textEl, rx, rw)) return 'drawn';
-  const anchor = win.getComputedStyle(textEl).textAnchor;
-  const align = anchor === 'middle' ? 0.5 : anchor === 'end' ? 1 : 0;
-  const lh = fit.lineHeight ?? 1.2; const room = rw * 0.98;
-  const probe = textEl.ownerDocument.createElementNS(NS, 'tspan');
-  textEl.replaceChildren(probe);
-  const measure = (px) => (s) => { textEl.style.fontSize = `${px}px`; probe.textContent = s; return probe.getComputedTextLength(); };
-  const chosen = searchFit(value, fit, drawn.fontPx, measure, room, rh);
-  draw(textEl, chosen, { rx, ry, rw, rh, align, lh, baseline: drawn.baseline });
+  const g = fitGeometry(textEl, regionEl);
+  if (!g) return null; // not laid out yet: try again at the next paint (a sample shows as drawn)
+  if (sample && sampleFits(textEl, g.rx, g.rw)) return 'drawn';
+  const chosen = searchFit(value, fit, drawn.fontPx, textMeasurer(textEl), g.rw * 0.98, g.rh);
+  drawFit(textEl, chosen, g, drawn, fit.lineHeight ?? 1.2);
   textEl.setAttribute('data-hsvg-fitted', chosen.outcome);
   return chosen.outcome;
 }
@@ -171,7 +160,6 @@ export function restoreDrawn(textEl, drawn) { restore(textEl, drawn); }
 // Exact replay (rule 8) for a text under the ladder: the value is the drawn sample and the sample fits its region
 // across. The text is then put back as drawn and the ladder takes no step for it.
 export function replays(textEl, regionEl, value, drawn) {
-  const plain = (s) => String(s).replace(/\s+/g, ' ').trim();
   if (plain(value) !== plain(drawn.text)) return false;
   restore(textEl, drawn);
   const g = fitGeometry(textEl, regionEl);

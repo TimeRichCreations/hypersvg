@@ -7,7 +7,8 @@
 // lies in its fit region (7.6), so its extent is the region's box. Any other text counts as its start point on the
 // baseline, which is certain wherever the text runs.
 import { IDENTITY, mul, parseTransform, shapeBox, transformBox, emptyBox, isEmpty, union, intersect, grow } from './geometry.mjs';
-import { boxOf, keepOf } from '../../src/marks.mjs';
+import { boxOf } from '../../src/marks.mjs';
+import { keepOf } from '../../src/mark-sides.mjs';
 
 const SKIP = new Set(['defs', 'symbol', 'clipPath', 'mask', 'filter', 'marker', 'pattern', 'linearGradient', 'radialGradient', 'title', 'desc', 'metadata', 'style', 'script', 'font-face']);
 const INHERIT = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'font-size', 'text-anchor'];

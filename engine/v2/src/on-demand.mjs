@@ -6,6 +6,8 @@
 // Only a capability that asks for no host port and no grant, and that has a module, may load this way. Two do:
 // effects (the confetti, sparkle and snowfall presets) and physics (bouncy-ball). A test keeps this list equal to what
 // their manifests (spec/2.0/capabilities/<id>.json) and modules say.
+import { channelOf } from './binding-words.mjs';
+
 export const ON_DEMAND = Object.freeze(['effects', 'physics']);
 
 // The module file of a capability version, beside the others at the page's add-on address (tools/bundle-addons.mjs
@@ -63,8 +65,35 @@ export function usesSound(docs) {
   return false;
 }
 // The same for an asset's files ({path: text}).
-export function assetUsesSound(files) {
-  const docs = [];
-  for (const [p, text] of Object.entries(files)) if (p.endsWith('.json')) { try { docs.push(JSON.parse(text)); } catch { /* the reader reports it */ } }
-  return usesSound(docs);
+const docsOf = (files) => Object.entries(files).filter(([p]) => p.endsWith('.json')).flatMap(([, text]) => { try { return [JSON.parse(text)]; } catch { return []; } }); // the reader reports a bad file
+export const assetUsesSound = (files) => usesSound(docsOf(files));
+
+// Whether documents have a clip that may run as an idle loop (6.7; added after 2.0.0-next.2): it loops, has no
+// markers, and each of its tracks moves, rotates, scales or fades a part with number keys. Only then does a packed
+// page carry the idle-loop code (web/idle-web.mjs, src/idle-loops.mjs) and a HyperSVG page load it. Whether a run is
+// handed to the browser is decided as it plays (src/idle-loops.mjs handOver).
+const IDLE_CHANNEL = /^(translate-[xy]|rotate|skew|scale(-[xy])?|opacity)$/;
+const idleTrack = (t) => IDLE_CHANNEL.test(channelOf(t) || '') && Array.isArray(t.keys) && t.keys.length > 0 && t.keys.every(k => typeof k?.[1] === 'number');
+export function usesIdleLoops(docs) {
+  for (const doc of docs) {
+    for (const c of isObj(doc) && isObj(doc.clips) ? Object.values(doc.clips) : []) {
+      if (isObj(c) && c.durationMs > 0 && (c.loop === true || c.loop >= 2) && !c.markers?.length && Array.isArray(c.tracks) && c.tracks.length && c.tracks.every(idleTrack)) return true;
+    }
+  }
+  return false;
 }
+export const assetUsesIdleLoops = (files) => usesIdleLoops(docsOf(files));
+// Whether a page needs the motion page part (web/idle-web.mjs): a clip that may run as an idle loop, or a slider or
+// dial, whose part the page part moves from its value (src/control-move.mjs, 5.11).
+const turns = (d) => isObj(d) && isObj(d.controls) && Object.values(d.controls).some(c => c?.kind === 'slider' || c?.kind === 'dial');
+export const usesMotionPart = (docs) => usesIdleLoops(docs) || docs.some(turns);
+export const assetUsesMotionPart = (files) => usesMotionPart(docsOf(files));
+
+// Whether documents have a control a person drags (added for 2.0 final): a slider, a dial or a drag item in the
+// controls of a scene, component or shell. Only then does a packed page carry web/drag-web.mjs (calmer events, the
+// pointer under scaled pages) and a HyperSVG page load it.
+const DRAGGED = ['slider', 'dial', 'drag'];
+export function usesDrags(docs) {
+  return docs.some(doc => isObj(doc) && isObj(doc.controls) && Object.values(doc.controls).some(c => DRAGGED.includes(c?.kind)));
+}
+export const assetUsesDrags = (files) => usesDrags(docsOf(files));

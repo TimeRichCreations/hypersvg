@@ -327,3 +327,12 @@ Object.assign(tests, {
     for (const k of ['| `held` |', '| `afterMs` |', '| `glide` |', '| `into` |']) ok(t.includes(k), k);
   },
 });
+
+// ----- clip times (6.7): key times rise and stay inside durationMs; markers lie inside the duration -----
+const timeCodes = (keys, markers) => { const f = writerBase(); wscene(f).clips.wave.tracks[0].keys = keys; if (markers) wscene(f).clips.wave.markers = markers; return full(f).filter(d => d.code === 'E-RANGE').map(d => d.path); };
+Object.assign(tests, {
+  'rising key times inside the duration pass'() { eq(timeCodes([[0, 0], [400, 5], [400, 6], [1000, 10]]), []); },
+  'key times out of order are E-RANGE at the late key'() { eq(timeCodes([[600, 0], [200, 5], [1000, 0]]), ['/clips/wave/tracks/0/keys/1/0']); },
+  'a key time past durationMs is E-RANGE'() { eq(timeCodes([[0, 0], [1500, 3]]), ['/clips/wave/tracks/0/keys/1/0']); },
+  'a marker past durationMs is E-RANGE'() { eq(timeCodes([[0, 0], [1000, 10]], [{ id: 'late', atMs: 1200, event: 'pressed' }]), ['/clips/wave/markers/0/atMs']); },
+});

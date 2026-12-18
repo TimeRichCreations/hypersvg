@@ -1,0 +1,13 @@
+{
+  "format": "hsvg/2.0",
+  "kind": "experience",
+  "id": "charger",
+  "language": "en",
+  "about": {"title": "Charger", "description": "A charger with a plug, a charge button and a speed slider. Knob: speed. It sends charged."},
+  "inputs": {
+    "speed": {"kind": "knob", "type": "number", "minimum": 1, "maximum": 4, "initial": 1}
+  },
+  "outputs": {"charged": {"kind": "event"}},
+  "roles": {"battery": {"appliesTo": ["part"]}},
+  "story": {"start": "charger", "scenes": {"charger": "charger.json"}, "endless": true}
+}

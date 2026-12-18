@@ -61,7 +61,7 @@ export const tests = {
     ok(d.faults.some(x => x.code === 'E-TYPE'), JSON.stringify(d.faults));
     const f = example('face');
     json(f, 'scenes/meadow/scene.json', (s) => { s.bindings[0].scale = "elapsed > 0 ? 'west' : 1"; });
-    eq(codes(f).length, 1, 'one finding: a word is no mirror, and no scale range is drawn');
+    eq(codes(f).sort(), ['E-MOTION-RANGE', 'E-TYPE'], 'two findings: the scale may be a word, which is no mirror, and no scale range is drawn');
   },
   'face: under reduced motion the face still follows its value (a choice, not motion)'() {
     const { p, d, n } = setup('face', null, { reduced: true });

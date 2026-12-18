@@ -116,6 +116,26 @@ export const tests = {
     fails(withComputed(base(), 'x', 'item'), 'E-REF-UNKNOWN');
     const g = base(); scene(g).values.rows = { type: 'array', items: { type: 'number', minimum: 0, maximum: 9 }, maxItems: 8, initial: [] }; withComputed(g, 'total', 'sum(rows, item * 2) + count(rows, item > index)'); eq(codes(g), []);
   },
+  'a row of a list use is read by key with at() and a fallback, as 4.5 point 8 says'() {
+    const rowsOf = (f) => { scene(f).values.rows = { type: 'array', items: { type: 'string', maxLength: 8 }, maxItems: 8, initial: [] }; scene(f).uses[0].items = 'rows'; scene(f).uses[0].key = 'item'; return f; };
+    eq(codes(withComputed(rowsOf(base()), 'x', "at(at(uses.badge, 'a', {}), 'shown', false) ? 1 : 0")), []);
+    fails(withComputed(rowsOf(base()), 'x', "at(at(uses.badge, 'a', {}), 'hidden', false)"), 'E-REF-PRIVATE');
+    fails(withComputed(rowsOf(base()), 'x', "at(at(uses.badge, 'a', {}), 'nothing', false)"), 'E-REF-UNKNOWN');
+    fails(withComputed(rowsOf(base()), 'x', "at(uses.badge, 1, {})"), 'E-TYPE');
+  },
+  "the fallback object of a list use's row is read too: its members widen the range and must have the output's type"() {
+    const rows = (src) => {
+      const reports = [];
+      const uses = (k) => (k === 'row' ? { repeated: true, outputs: new Map([['v', num(0, 1)]]), others: new Set() } : undefined);
+      const t = infer(parse(src), { name: () => undefined, eventOk: false, states: new Set(), uses }, (k, m) => reports.push(k));
+      return [t.t === 'number' ? [t.lo, t.hi] : t.t, reports];
+    };
+    eq(rows("at(at(uses.row, 'k', {}), 'v', 0)"), [[0, 1], []]);
+    eq(rows("at(at(uses.row, 'k', {'v': 5}), 'v', 0)"), [[0, 5], []]);
+    eq(rows("at(at(uses.row, 'k', {'w': 7}), 'v', 3)"), [[0, 3], []]);
+    eq(rows("at(at(uses.row, 'k', {'v': 'x'}), 'v', 0)")[1], ['type']);
+    eq(rows("at(at(uses.row, 'k', null), 'v', 0)")[1], ['type']);
+  },
   'a use output is readable; an input of the use is E-REF-PRIVATE; no such output is E-REF-UNKNOWN'() {
     eq(codes(withComputed(base(), 'x', "uses['badge'].shown")), []);
     fails(withComputed(base(), 'x', "uses['badge'].hidden"), 'E-REF-PRIVATE');

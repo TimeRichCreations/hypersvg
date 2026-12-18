@@ -85,7 +85,7 @@ export const tests = {
   },
   'the full one-file player: every load on demand is the build\'s own or refused; it exports checkedParts'() {
     const text = fs.readFileSync(BUNDLE, 'utf8');
-    ok(/^export const \{ mount, mountAsync, useSchemas, sharedSchemas, HyperSvgAsset, VERSION, elementVersion, repack, readAsset, checkedParts, logicPort \} = __hsvg;$/m.test(text));
+    ok(/^export const \{ mount, mountAsync, check, useSchemas, sharedSchemas, HyperSvgAsset, VERSION, elementVersion, repack, readAsset, stillOf, describe, checkedParts, logicPort \} = __hsvg;$/m.test(text));
     ok(text.includes('// engine/v2/web/audio-web.mjs\n'), 'it holds the sound');
     ok(/^const FULL_PLAYER = null;$/m.test(text), 'FULL_PLAYER is null');
     const refused = [...text.matchAll(/"([\w/.-]+) \(loaded on demand by [\w/.-]+\) is not part of this one-file build"/g)].map(m => m[1]).sort();
@@ -93,7 +93,7 @@ export const tests = {
   },
   'the lean one-file player: its exports, no schemas, the sound inside and taken lazily, FULL_PLAYER beside it'() {
     const text = fs.readFileSync(LEAN, 'utf8');
-    ok(/^export const \{ mountAsync, HyperSvgAsset, useSchemas, sharedSchemas, VERSION, elementVersion, logicPort \} = __hsvg;$/m.test(text), 'it exports exactly its list');
+    ok(/^export const \{ mountAsync, check, HyperSvgAsset, useSchemas, sharedSchemas, VERSION, elementVersion, logicPort \} = __hsvg;$/m.test(text), 'it exports exactly its list');
     eq(text.match(/^export\b.*$/gm).length, 1, 'one export line');
     ok(!text.includes(JSON.stringify(assetSchemas().document).slice(0, 200)), 'it holds no schemas');
     ok(/^const SCHEMAS = null;$/m.test(text));

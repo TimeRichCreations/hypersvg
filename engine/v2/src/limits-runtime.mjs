@@ -140,11 +140,11 @@ export function installLimits(engine, Fault) {
   const blocks = () => engine.state.blocks;
   // Running counts of the mounted blocks (live uses, repeated uses per parent, SVG elements, image pixels), so each
   // admission costs the same whatever is mounted. They belong to one blocks object: a rollback or a reset replaces
-  // it, and the counts are taken again once. Mount adds a block; unmount takes away the blocks it removed.
+  // it, and the counts are taken again once. Build adds a block; unmount takes away the blocks it removed.
   let tally = null;
   const repParent = (a, b) => (b.kind === 'component' && b.parent && /^\/[^/]+\[[^/]*\]$/.test(a.slice(b.parent.length)) ? b.parent : null);
   const add = (t, a, b, sign) => {
-    if (b.kind === 'experience') return;
+    if (b.kind === 'experience' || b.off) return;
     const art = artOf(engine, b.kind, b.def);
     t.elements += sign * art.elements; t.pixels += sign * art.pixelTotal;
     if (b.kind !== 'component') return;
@@ -166,8 +166,18 @@ export function installLimits(engine, Fault) {
     if (t.blocks === all) for (const [a, b] of gone) add(t, a, b, -1);
     return gone;
   };
-  const mount = engine.mount.bind(engine);
-  engine.mount = (address, kind, defId, parent = null, inputs = {}) => {
+  // A row off its list leaves in part 2 of the settling (4.5): from now on it counts toward no limit, unless its key
+  // comes back before it leaves.
+  const offList = engine.offList.bind(engine);
+  engine.offList = (address, back = false) => {
+    const t = counts(), b = blocks()[address];
+    if (back) { offList(address, back); if (t.blocks === blocks() && b) add(t, address, b, 1); return; }
+    if (t.blocks === blocks() && b && !b.off) add(t, address, b, -1);
+    offList(address);
+  };
+  // Every block is made by build (a scene, the shell, a use, a row: 4.5), so the limits are checked there.
+  const build = engine.build.bind(engine);
+  engine.build = (address, kind, defId, parent = null, inputs = {}, use = null) => {
     const all = blocks();
     const t = counts();
     if (kind === 'component') {
@@ -189,7 +199,7 @@ export function installLimits(engine, Fault) {
     // The block is in the counts from the moment it is stored, so the uses it mounts see it (as before, by a walk).
     if (all[address]) tally = null;
     else { const b = { kind, def: defId, parent }; const tt = counts(); add(tt, address, b, 1); }
-    try { return mount(address, kind, defId, parent, inputs); } catch (e) { tally = null; throw e; }
+    try { return build(address, kind, defId, parent, inputs, use); } catch (e) { tally = null; throw e; }
   };
 
   // In compute, before commit: timers, deliveries, stored data.
@@ -231,7 +241,7 @@ export function installLimits(engine, Fault) {
   const evalOne = engine.eval.bind(engine);
   engine.eval = (address, f, extra, deps) => (typeof f === 'string' ? sized(address, evalOne(address, f, extra, deps)) : f); // deps: a computed's reads (runtime computed())
   const template = engine.template.bind(engine);
-  engine.template = (address, t, extra) => sized(address, template(address, t, extra));
+  engine.template = (address, ...a) => sized(address, template(address, ...a)); // a: the text, extra and a binding's reads (runtime bound())
 }
 
 // The UTF-16 length of JSON.stringify(v) for a JSON value; a string counts its own length (a text result). Stops and

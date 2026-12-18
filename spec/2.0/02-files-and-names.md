@@ -207,6 +207,10 @@ an icon set, a data file or a words file. Each is declared once, in the `resourc
 - **Checked.** The file exists, its signature matches its suffix, its bytes match `digest`, and it is within its
   limits. Host budgets may be stricter (A10.3); a host may let content raise these limits (A10.8). `E-RESOURCE`
   (files).
+- **A font is read whole.** Added for 2.0 final. The checker reads every font resource's bytes: one WOFF2 font of
+  TrueType or OpenType outlines (not a collection), whose header gives the file's length and whose tables unpack to
+  exactly the sizes its table directory gives. Anything else, such as a `.ttf`, `.otf` or `.woff` file, or a file
+  that only carries a font's name, is `E-RESOURCE` (files).
 - **Declared once.** A file is declared by one resource only. Two declarations of one path, or of equal digests in one
   document, are refused; a package stores each digest once. `E-RESOURCE-TWICE` (files).
 - **Used by id.** Picture and icon content (5.3.1), theme fonts and icon sets (7.7), data tables (2.8), words (2.7),
@@ -515,6 +519,17 @@ format as any experience, checked by the same checker. It ships as one file, a *
 - The record holds `format` (`hsvg/2.0`), `id`, `drawing` (the folder path of the drawing the file is), `members`
   (every file of the asset with the SHA-256 of its exact bytes, the drawing too, as a package's members, 10.8) and
   `files` (every member but the drawing, as text). Other layouts' drawings (a tall frame) are files too.
+- **The minimum player.** Added after `2.0.0-next.2`. When the asset uses something a `2.0.0-next.2` player does not
+  have, such as the formula function `remap` or a rule of kind `interlock` (A11.1), the record also holds
+  `minPlayer`: the lowest player version that plays it. A player older than that refuses the file with `E-ASSET` and
+  names both versions; the `<hypersvg-asset>` element, or a `mountAsync` box that holds nothing, shows the file as a
+  still picture instead (its rest pose, drawn as an image, 10.14). An asset that uses nothing newer has no
+  `minPlayer`, so every 2.0 player reads it (10.15).
+- **Other tools' items.** Added after `2.0.0-next.2`. Another tool may later put its own items in the record's
+  `<metadata>`, such as a content-credentials stamp: elements, comments and processing instructions beside the
+  record, and attributes on the `<metadata>` start tag. The record is the block's one text outside every item; text
+  inside an item is never read. Two such texts, a `<metadata` inside the block, or a block that is not well-formed is
+  `E-ASSET`. A re-pack writes the record alone (10.15).
 - The record is JSON written with `<`, `>` and `&` as `\u` escapes, so it holds no markup. It is data, never script.
 - The file is a valid SVG and a valid 2.0 drawing. An `<img>`, a design tool or a browser tab shows the rest pose.
 

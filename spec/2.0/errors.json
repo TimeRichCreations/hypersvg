@@ -140,13 +140,15 @@
       "section": "2",
       "where": [
         "2.12",
-        "4.1"
+        "4.1",
+        "4.5"
       ],
       "proof": [
-        "files"
+        "files",
+        "playing"
       ],
-      "reason": "An id in a component drawing is not `<namespace>__<local>` with a local part in the id grammar, or the double underscore is used anywhere else.",
-      "fix": "Rename the id to the component's namespace, two underscores and a local name in the id grammar, such as `robin-hero__near-wing`."
+      "reason": "An id in a component drawing is not `<namespace>__<local>` with a local part in the id grammar, or the double underscore is used anywhere else; or a list's `key` gives an object (or a list of objects), which never makes a key; or, in play, a list key is empty, holds `/`, `[` or `]`, which a row's address cannot carry, or is `__proto__`, `prototype` or `constructor`, which no formula reads.",
+      "fix": "Rename the id to the component's namespace, two underscores and a local name in the id grammar, such as `robin-hero__near-wing`; give list rows keys without `/`, `[` or `]` that are not `__proto__`, `prototype` or `constructor`, best in the id grammar."
     },
     {
       "code": "E-PIVOT",
@@ -656,7 +658,7 @@
       "proof": [
         "files"
       ],
-      "reason": "A resource file is missing, its signature does not match its suffix, its bytes do not match its `digest`, or it is over its limits.",
+      "reason": "A resource file is missing, its signature does not match its suffix, its bytes do not match its `digest`, or it is over its limits. A font resource is not one well-formed WOFF2 font (2.6), or a text style's `colorFont` has no COLR table of version 1 and CPAL palette.",
       "fix": "Fix the file or its declaration so the file exists, matches its suffix and digest, and is within the limits."
     },
     {
@@ -825,8 +827,8 @@
       "proof": [
         "files"
       ],
-      "reason": "No binding of a slider's or dial's part reads its value: a `rotate` binding for a dial, a `move` binding (with the slider's `axis`) for a slider. The part follows the pointer while held, then goes back to where it is drawn, so it does not show its value at rest.",
-      "fix": "Bind the part to the value, mapped onto the control's `range`: `start + (v - min) / (max - min) * span`. A `move` binding moves the part by its number in drawing units and a `rotate` binding turns it by degrees; neither reads the `range`. For example `{\"target\": \"pointer\", \"rotate\": \"-135 + (heat - 50) / 200 * 270\"}` for a dial with `range` `[-135, 135]` and `heat` from 50 to 250, or `{\"target\": \"handle\", \"move\": \"(speed - 10) / 90 * 200\", \"axis\": \"x\"}` for a slider with `range` `[0, 200]` and `speed` from 10 to 100."
+      "reason": "A binding or clip track writes a slider's or dial's part channel (a `move` on the slider's `axis`, or a dial's `rotate`), so the player does not place the part from the value, and no binding of that channel reads the value: the part follows the pointer while held, then goes back, so it does not show its value at rest.",
+      "fix": "Remove that writer, and the player places the part from the value by itself. Or make the binding read the value, mapped onto the control's `range`: `start + (v - min) / (max - min) * span`. A `move` binding moves the part by its number in drawing units and a `rotate` binding turns it by degrees; neither reads the `range`. For example `{\"target\": \"pointer\", \"rotate\": \"-135 + (heat - 50) / 200 * 270\"}` for a dial with `range` `[-135, 135]` and `heat` from 50 to 250, or `{\"target\": \"handle\", \"move\": \"(speed - 10) / 90 * 200\", \"axis\": \"x\"}` for a slider with `range` `[0, 200]` and `speed` from 10 to 100."
     },
     {
       "code": "W-CONTROL-DRAWN",
@@ -1096,6 +1098,32 @@
       "fix": "Target a state of the same machine, or emit an event that the other machine hears."
     },
     {
+      "code": "W-ACTIVE-AMBIGUOUS",
+      "severity": "warning",
+      "section": "5",
+      "where": [
+        "5.14"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A formula reads `active('<name>')`, and the block holds that name twice: a state in two machines, or a machine id and a state (of that machine or another). `active()` is true when any machine is in a state of that name, and always true when a machine has that id, so the formula cannot say which one it means.",
+      "fix": "Give the states and machines different names, so `active()` names one."
+    },
+    {
+      "code": "W-TIMER-FAST",
+      "severity": "warning",
+      "section": "5",
+      "where": [
+        "5.14"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A machine timer comes round again in under 50 ms: its target enters its own state again (a self-target, a target inside its state, or an ancestor whose initial states lead back), or it and other timers lead back to it round a loop. It runs more than 20 times a second while the state is active, which is heavy on a phone and faster than anyone sees. The delay is its lowest proven value. A warning, not a floor: the file still works.",
+      "fix": "Give the timer a delay of 50 ms or more, or move the part with a clip or a binding."
+    },
+    {
       "code": "E-EVENT-LOOP",
       "severity": "error",
       "section": "9",
@@ -1258,6 +1286,47 @@
       ],
       "reason": "The checker found a path from a source other than a person, such as a seat input, that can reach a human-only action.",
       "fix": "Cut the path so that only the person's own input leads to the action."
+    },
+    {
+      "code": "H-FORMULA-REPEATED",
+      "severity": "hint",
+      "section": "5",
+      "where": [
+        "5.2"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "The same formula is written in three or more bindings of one block, and it is not a small one (it has five or more operators, names and literals). Copies drift apart when one is changed and the others are not.",
+      "fix": "Give the formula a name in `computed` (5.2) and read that name in each binding. A hint: the file still checks and plays."
+    },
+    {
+      "code": "W-INTERLOCK-PATH",
+      "severity": "warning",
+      "section": "5",
+      "where": [
+        "5.14",
+        "A11.1"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A `must` interlock rule names machine states that the checker cannot prove apart: a path of events and timers reaches two of them together, or the machines reach more than 20,000 combinations of states. The proof follows only guards that `active()` settles; a guard on a value may pass or fail. The message names the path.",
+      "fix": "Guard each transition into one of the states with `!active()` of the others, or let one machine drive the other's events, so the machines keep the states apart by themselves. If they may overlap, make the rule `should`. A warning: the file still checks and plays."
+    },
+    {
+      "code": "H-INTERLOCK-PATH",
+      "severity": "hint",
+      "section": "5",
+      "where": [
+        "5.14",
+        "A11.1"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A guard such as `!active('busy')` keeps two machine states apart on one transition, or a `should` interlock rule names them, but a path of events and timers still reaches both together. The message names the path.",
+      "fix": "If the states must never be active together, guard the other transitions too, or declare an `interlock` rule so the checker proves it. If they may overlap, leave it. A hint: the file still checks and plays."
     },
     {
       "code": "E-MODULE-CALL",
@@ -1494,6 +1563,19 @@
       "fix": "Move one of the two slots."
     },
     {
+      "code": "E-WIDGET-RANGE",
+      "severity": "error",
+      "section": "A6",
+      "where": [
+        "A6.1"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A form's range item names an input that is not a bounded number, names one input twice, pairs inputs with other bounds or step, starts low above high, or shares an input with another item of the form.",
+      "fix": "Pair two number inputs of the experience with the same minimum, maximum and step, low starting at or below high, and list them in no other item."
+    },
+    {
       "code": "E-GRANT",
       "severity": "error",
       "section": "5",
@@ -1521,8 +1603,8 @@
       "proof": [
         "playing"
       ],
-      "reason": "A host call reached a player after `destroy` or a fatal stop.",
-      "fix": "Mount the experience again."
+      "reason": "A host call reached a player after `destroy` or a stop, or reached an element whose asset does not play yet (`read`, `set`, or a 17th waiting `emit`). An `emit` still waiting for its clips is rejected with it when the player is stopped or destroyed (after a fault, with the fault's code).",
+      "fix": "Mount the experience again. For an element, await `element.ready` before `read` and `set`."
     },
     {
       "code": "E-HOST-CALL",
@@ -1607,6 +1689,20 @@
       ],
       "reason": "A picture a host hands in with `player.picture` (D40) is refused: its type is not `image/png`, `image/jpeg` or `image/webp` (never SVG or code), its bytes do not show that type or give no size, it is over `imageBytesEach` bytes or `imagePixelsEach` decoded pixels, or it is not bytes. Nothing changes.",
       "fix": "Hand in a PNG, JPEG or WebP as a Uint8Array, with the type its bytes show, within the limits."
+    },
+    {
+      "code": "W-HOST-INPUT-UNKNOWN",
+      "severity": "warning",
+      "section": "10",
+      "where": [
+        "10.6",
+        "10.14"
+      ],
+      "proof": [
+        "playing"
+      ],
+      "reason": "A host placed a HyperSVG with a start input the asset does not declare. The name is skipped and the asset plays with its other start inputs.",
+      "fix": "Pass only the inputs the asset lists in inputs(), or ignore the warning when one host hands the same start inputs to several assets."
     },
     {
       "code": "E-HOOK-MARK",
@@ -1835,8 +1931,8 @@
       "proof": [
         "playing"
       ],
-      "reason": "A host's colours (the experimental mount option `colors`) put a pair of colour roles under its contrast ratio in a theme the drawing may show. The message names the pair, the theme, the ratio and the ratio needed. None of the host's colours apply; the author's theme is used.",
-      "fix": "Choose colours that keep every pair at its ratio (7.7), or set the other role of the pair too."
+      "reason": "A host's colour (the experimental mount option `colors`) puts a pair under its contrast ratio in a theme the drawing may show, where the pair's role paints text or the focus ring, or a document's own contrast rule names it. That one role is dropped and keeps the theme's colour; the host's other colours apply. One warning for each dropped role names the role, the pair, the theme, the ratio and the ratio needed.",
+      "fix": "Choose a colour that keeps the pair at its ratio (7.7), or set the other role of the pair too."
     },
     {
       "code": "W-HOST-COLOR-VALUE",
@@ -1849,8 +1945,22 @@
       "proof": [
         "playing"
       ],
-      "reason": "A host's colours (the experimental mount option `colors`) are not an object of colour roles, name a role the experience does not have, or give a value that is not a six-digit hex colour. None of the host's colours apply; the author's theme is used.",
+      "reason": "A host's colours (the experimental mount option `colors`) are not an object of colour roles, name a role the experience does not have, or give a value that is not a six-digit hex colour. None of the host's colours apply: at mount the author's theme is used, and a new set from `colors(set)` changes nothing, so the colours in use stay.",
       "fix": "Pass `{role: '#rrggbb'}` with only the experience's own colour roles."
+    },
+    {
+      "code": "H-COLOR-ROLE-FAINT",
+      "severity": "hint",
+      "section": "7",
+      "where": [
+        "6.2.3",
+        "7.7.1"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A host colour role (`accent` or `accent-2`) paints almost nothing at rest: the parts that carry it are faint, tiny or hidden in the resting pose, and no variant a binding or an interaction chooses (a chip's `selected`) draws it large either, so a host that passes its colour barely sees it. A stroke counts its width times its length.",
+      "fix": "Put the role on a larger part that shows at rest, or make its parts more opaque. A hint: the file still checks and plays."
     },
     {
       "code": "E-SEAL",
@@ -2067,8 +2177,8 @@
         "files",
         "playing"
       ],
-      "reason": "A HyperSVG (D45) is refused: it has no asset record right after its <svg> start tag, the record is not well formed or holds other keys, or the asset holds what an asset cannot hold (a kit, a need, a file that is not text, a drawing with its own tool record, more than dataBytesEach bytes). Nothing plays.",
-      "fix": "Pack the asset folder again with pack --asset; make it an experience if it needs add-ons or pictures."
+      "reason": "A HyperSVG (D45) is refused: it has no asset record right after its <svg> start tag, the record is not well formed or holds other keys, its <metadata> block is not well-formed, holds a <metadata> inside it or holds two texts outside other tools' items, the record's minPlayer names a newer player than this one, or the asset holds what an asset cannot hold (a kit, a need, a file that is not text, a drawing with its own tool record, more than dataBytesEach bytes). Nothing plays.",
+      "fix": "Pack the asset folder again with pack --asset; make it an experience if it needs add-ons or pictures. For a file made for a newer player, update the player."
     },
     {
       "code": "E-ASSET-INTEGRITY",
@@ -2207,6 +2317,45 @@
       ],
       "reason": "A part that turns or grows (a limited rotate, lean or scale range) has its data-hsvg-pivot outside what it draws, by more than its box's longer side and more than 5% of the drawing's viewBox. It would swing around a point away from it: often the art moved and the pivot was left behind. A pivot several parts share is a centre on purpose and is not judged.",
       "fix": "Move data-hsvg-pivot onto the part (its hinge or centre), or check that the art did not move without it."
+    },
+    {
+      "code": "W-MOTION-BOUNDS",
+      "severity": "warning",
+      "section": "6",
+      "where": [
+        "6.2.1"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A part's motion range, with the ranges of the parts it moves with, can carry it past an edge of the stage (a screen drawing's viewBox; a component's box is no stage), or of a clip on a group above it, while part of it stays in view: it is cut off at some frames. A range counts as far as the block's clips and bindings use it: a channel nothing moves is not judged, a clip with number keys reaches from its lowest key to its highest, and a part a formula, control, add-on or action names counts by its whole range. A cut counts when it is more than 1% of the drawing and more than 10% of the part's size, inside the stage's span on the other axis. Art drawn past an edge at rest (a bleed, a scrolling strip), what a clip hides at rest, and a part that can leave whole (an exit) are not judged on that axis. The sweep is an estimate. Reported by `check.mjs --review` and by `test.mjs`.",
+      "fix": "Narrow the range, move the part inward, or give the stage more room; check that the cut is not meant."
+    },
+    {
+      "code": "W-BLUR-MOVING",
+      "severity": "warning",
+      "section": "6",
+      "where": [
+        "6.2.1"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A blur filter (`feGaussianBlur`, `feDropShadow` or a CSS `blur()`) is drawn on a part that moves, or inside it. Phones redraw the blur on every frame the part moves, and the motion stutters. Opacity alone does not count as moving, and neither does a nudge: a move under 2% of the drawing, a turn or lean under 5 degrees, or a scale under 0.05. Reported by `check.mjs --review` and by `test.mjs`.",
+      "fix": "Keep the blurred piece (a soft shadow) on a part that stays still, or draw the soft edge with a gradient instead of a filter."
+    },
+    {
+      "code": "W-IDLE-JUMP",
+      "severity": "warning",
+      "section": "6",
+      "where": [
+        "6.7"
+      ],
+      "proof": [
+        "files"
+      ],
+      "reason": "A looping clip starts when its block is entered (a `play` in the block's `entry`, or in the entry of a machine's initial states), and its first frame moves a part away from its drawn pose: the part's box moves more than 5% of its size (and more than 0.5% of the viewBox), its opacity or drawn share changes by more than 0.05, or another variant shows. The page shows the drawing first, so the part jumps when the clip starts. A part the still does not show (hidden, at opacity 0, or drawn off the stage) is not judged, nor key values that are formulas, colours, routes and wipes. Reported by `check.mjs --review` and by `test.mjs`.",
+      "fix": "Start the clip at the drawn pose (its first key at the drawn value), or draw the part as the clip starts it."
     },
     {
       "code": "W-STORY-UNHEARD",

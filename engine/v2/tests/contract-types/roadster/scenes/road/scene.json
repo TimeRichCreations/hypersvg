@@ -1,0 +1,22 @@
+{
+  "format": "hsvg/2.0",
+  "kind": "scene",
+  "id": "road",
+  "drawing": "road.svg",
+  "on": {
+    "honk": [{"id": "count", "actions": [
+      {"id": "add-one", "set": "honks", "to": "min(99, honks + 1)"},
+      {"id": "tell", "emit": "honked", "with": {"times": "honks"}}
+    ]}],
+    "pick": [{"id": "turn", "actions": [
+      {"id": "note", "emit": "turned"},
+      {"id": "write", "emit": "turns", "as": "record", "with": {"way": "event.choice"}}
+    ]}]
+  },
+  "bindings": [
+    {"id": "ember-shown", "target": "ember", "visible": "colour === 'ember'"},
+    {"id": "stretch", "target": "body", "scale": "length", "axis": "x"},
+    {"id": "roof", "target": "roof", "opacity": "roofOpen ? 0 : 1"},
+    {"id": "words", "target": "headline", "text": "{{ headline }}"}
+  ]
+}

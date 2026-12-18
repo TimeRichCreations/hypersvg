@@ -5,7 +5,8 @@
 import { Player } from './story.mjs';
 import { hostApi } from './host.mjs';
 import { errorDetail } from './error-detail.mjs';
-import { MOVES } from './runtime.mjs';
+import { MOVES, EngineFault, checkValue } from './runtime.mjs';
+import { startInputsProblem } from './restart-inputs.mjs';
 import { sha256 } from './members.mjs';
 
 const refuse = (code, message) => { const e = new Error(message); e.code = code; throw e; };
@@ -75,8 +76,35 @@ export function logic(source, { clock = null, epochMs = null, onMove = null, hos
     if (move.t > player.state.now) advance(move.t - player.state.now);
     const args = move.payload.map(x => (x === null ? undefined : structuredClone(x)));
     const { source: s } = move;
+    // A freeText length the engine cannot make into a string is refused as the twin refuses it, not a bare RangeError.
+    // A length past the input's maxLength is built one past it, never in full: the check refuses it the same way
+    // ("longer than" names only the bound), and a huge one would end the process. Not a string input: one x.
+    const asText = (n, d) => { if (n < 0 || n > 536870888) throw new EngineFault('E-RANGE', `a freeText length of ${n} is not a string length`); return 'x'.repeat(Math.min(n, d?.type === 'string' && Number.isInteger(d.maxLength) ? d.maxLength + 1 : 1)); };
     // A freeText value was heard by its length only (5.3.1): it is fed as that many x.
-    if (s === 'setInput' && isObj(args[1]) && Number.isInteger(args[1].freeText)) args[1] = 'x'.repeat(args[1].freeText);
+    if (s === 'setInput' && isObj(args[1]) && Number.isInteger(args[1].freeText)) args[1] = asText(args[1].freeText, player.exp.doc.inputs?.[args[0]]);
+    // A fed restart's start inputs (9.6): a freeText one as that many x too; checked as the host API checks them.
+    if (s === 'restart' && args[0] !== undefined) {
+      const decls = player.exp.doc.inputs || {};
+      if (isObj(args[0])) for (const [k, v] of Object.entries(args[0])) if (decls[k]?.contentType === 'freeText' && isObj(v) && Number.isInteger(v.freeText)) args[0][k] = asText(v.freeText, decls[k]);
+      const bad = startInputsProblem(decls, args[0]);
+      if (bad) return { ok: false, fault: new EngineFault(bad[0], bad[1], 'experience') };
+    }
+    // A fed trigger (5.3.3) is checked as the host API checks it: a trigger of the experience, its payload absent or a
+    // plain object, and of the trigger's payload type (a hand-written diary may hold anything).
+    if (s === 'trigger') {
+      const decl = player.exp.doc.inputs?.[args[0]], p = args[1] ?? {};
+      const bad = decl?.kind !== 'trigger' ? ['E-REF-UNKNOWN', `${args[0]} is not a trigger of the experience`] : decl.payload ? checkValue(decl.payload, p) : !isObj(p) || Object.keys(p).length ? ['E-TYPE', 'the trigger takes no payload'] : null;
+      if (bad) return { ok: false, fault: new EngineFault(bad[0], `${args[0]}: ${bad[1]}`, 'experience') };
+      args[1] = p;
+    }
+    // A fed start's ambient values (9.6): a plain object, its language a string, read over the player's own values
+    // (a hand-written diary may name only some of them).
+    if (s === 'start' && args[0] !== undefined) {
+      const amb = args[0];
+      const bad = !isObj(amb) ? 'start takes the ambient values as a plain object' : Object.hasOwn(amb, 'language') && typeof amb.language !== 'string' ? 'the ambient language is a string' : null;
+      if (bad) return { ok: false, fault: new EngineFault('E-TYPE', bad, 'experience') };
+      args[0] = { ...player.state.ambient, ...amb };
+    }
     if (s !== 'advance' && MOVES.includes(s)) return player[s](...args);
     if (s === 'door') return { ok: true, ignored: 'needs a page' };
     // An add-on's move <add-on>.<name> (9.6): the method <name> of what the add-on exposes on the player as <add-on>,

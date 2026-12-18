@@ -282,10 +282,15 @@ player.destroy();
   `onError` and the move still runs. The HyperSVG mounts take both too. **[playing]**
   **Experimental**, added after `2.0.0-next.0` (D65): `colors` (`{<colour role>: '#rrggbb'}`) gives the host's own
   colours for some or all of the experience's colour roles, checked at mount against the contrast rules of a declared
-  theme, all or nothing (7.7.1). A set that fails is not used: the author's theme stays, and `onError` hears
-  `W-HOST-COLOR-CONTRAST` (the pair, the theme, the ratio) or `W-HOST-COLOR-VALUE` (an unknown role, a value that is
-  not a six-digit hex colour). With `theme`, the theme applies first, then the colours. The HyperSVG mounts take it
-  too. **[playing]**
+  theme for the roles that paint text or the focus ring, and for any role a document's own contrast rule names
+  (7.7.1). A failing pair drops only that role; the roles that
+  pass apply, and `onError` hears `W-HOST-COLOR-CONTRAST` for each dropped role (the role, the pair, the theme, the
+  ratio). `W-HOST-COLOR-VALUE` (an unknown role, a value that is not a six-digit hex colour) refuses the whole set.
+  With `theme`, the theme applies first, then the colours. The HyperSVG mounts take it too. The host API's
+  experimental `colors(set)` gives a new set while it plays, checked the same way and applied in place; a refused
+  set keeps the earlier colours (7.7.1).
+  Its experimental `still(options)` and `describe()` give the first paint as plain SVG with the same colours, and what
+  a host needs to know about the experience (10.14). **[playing]**
 - `logic(source, options)` (added after `2.0.0-next.0`, the package export `./logic`) plays with no page: story,
   runtime and formulas; no drawing, no sound, no measures. `source` is a package, checked as `mount` checks it (it
   needs `options.schemas`), or a checked experience. The options are `clock`, `epochMs` (a fixed date at engine time
@@ -312,8 +317,11 @@ player.destroy();
 - `emit` fires a declared trigger, with a payload only when the trigger declares one. It is not a simulated click;
   controls keep their own admission (visible, enabled). **[playing]** It returns a promise (added after
   `2.0.0-next.0`) that resolves once the trigger's reactions have run and its listeners were called, with
-  `{name, payload, outputs}`: the output events and records that step sent, each `{name, detail}`. It does not wait
-  for clips or timers. A refused call still throws at the call.
+  `{name, payload, outputs}`: the output events and records that step sent, each `{name, detail}`. Since 2.0 final it
+  also waits until every clip that step started has ended: at its end, stopped, replaced or gone with its block. It
+  does not wait for a clip that loops for ever, for timers or for clips started by later steps. A restart ends the
+  clips, so the promise resolves. It rejects when the experience stops on a fault first (with the fault's `code`) or
+  the player is destroyed (`E-HOST-CLOSED`). A refused call still throws at the call.
 - `onError` always hears `{code, message}` (D63), with `source` and, when known, `address`, `path` or `diagnostics`.
   A failure with no code of its own, such as a listener that throws a plain error, is `E-HOST-ERROR`. **[playing]**
 - `on` hears declared output events, including `entered` and `ended` (3.2), and records: one call per row, with the
@@ -322,8 +330,19 @@ player.destroy();
   as the experience's do. A built-in output is heard by its bare name or as `hsvg.<name>`; one added after 2.0 is
   heard and read only as `hsvg.<name>` (5.9). `hsvg.changed` (D45) hears every change of an input, whoever made it: a
   host `set`, a person's drawn control or setting (5.11), a settings form. Its detail is `{name, value, by}`, with `by`
-  the change's source (`host`, `person`, `widget`). A `freeText` field is not heard. So a host panel stays in step with
-  the drawing: the latest change wins. There is no replay. A listener runs in the deliver phase
+  the change's source (`host`, `person`, `widget`), and `held: true` while a person still drags the control that made
+  it, or presses keys on a slider or dial. When they let go (for keys, half a second after the last key),
+  `hsvg.settled` `{name, value}` is heard once for each input they changed, with its last value (added for 2.0
+  final). Only a page has a person who holds a control, so `logic()` never hears `held` or `hsvg.settled`. A
+  `freeText` field is not heard. So a host panel stays in step with
+  the drawing: the latest change wins. There is no replay.
+- **Calmer events on a page** (added for 2.0 final). A page whose experience has a slider, dial or drag item (the
+  controls a person drags, 5.11) hears `hsvg.changed` at most once per input per frame: the first change of a frame
+  at once, the latest of the rest in the next frame. Each output event of the
+  experience or its shell is heard at most `OUTPUT_EVENTS_PER_SECOND` (30) times a second; over it, the latest waits
+  until the second has room, and the ones between are not heard. A host's own `set` is always heard at once, and
+  records and built-in outputs are never held back. The engine, its state and its moves are the same: only what
+  listeners hear changes. `logic()` (9.6), and a page without such a control, hear every notice as it comes. A listener runs in the deliver phase
   of its transaction (9.2). A listener that throws is reported to the host's error callback (`onError`) and does
   not stop the player. **[playing]**
 - `read` returns a copy of an output result or an input. Body values cannot be read, and neither can a `freeText`
@@ -334,6 +353,22 @@ player.destroy();
 - `place(name)` (added after `2.0.0-next.0`, in a page that mounts a package or a HyperSVG) returns the box of a place
   that the scene on the stage, or its shell, lists in `places` (4.3): `{x, y, width, height}` in CSS pixels from the
   top left of the document, or `null` while it is not drawn. Another name is `E-REF-UNKNOWN`. **[playing]**
+- `bounds()` (experimental, added after `2.0.0-next.2`, on the same mounts) returns the box of the visible drawn art
+  in the same units: the shapes that paint now, through their transforms, cut to the player's drawing area. The
+  engine's hit areas of sliders and dials, the focus ring's copy, hidden or fully transparent parts and shapes that
+  paint nothing are left out; a background the art paints counts. It is `null` when nothing is drawn and after a stop
+  or `destroy`. **[playing]**
+- `facing(side)` (experimental, added after `2.0.0-next.2`, on the same mounts) mirrors the art left to right
+  (`'left'`) or draws it as made (`'right'`) from now on. It is drawn again at once; the state does not change, and
+  it is no move, so nothing goes in a diary. `facing()` returns the side in use. Another value is `E-TYPE`. The mount
+  option `facing` starts it so. Text still reads the right way round; the pointer works as the screen shows; a
+  slider's ArrowLeft and ArrowRight follow its handle on screen and a choice's options run right to left, while a
+  dial keeps its keys. Keys the experience itself hears do not change. `place(name)` and `bounds()` give the boxes
+  where they are drawn. **[playing]**
+- The mount option `controls` (experimental, added after `2.0.0-next.2`): `'pointer-only'` gives the drawn controls
+  no tab stop of their own, for a host that wraps the art in its own button or link. The pointer works as before;
+  keyboard access is then the host's (its own control calls `set` or `emit`). `'all'` is the default; another value
+  is `E-TYPE`. **[playing]**
 - `ladder()` returns a read-only copy of the ladder's read-out: for each block on screen, its frame, its tier, its
   give-way steps and its texts. It is the same read-out as the ambient `layout` value (7.1). **[playing]**
 - An add-on may add host calls in its own page (the `seats` add-on adds `seat`).
@@ -341,6 +376,14 @@ player.destroy();
 - `setPartition(id)` ends writes to the old partition and restores the new partition's stored values as a new run
   (5.1.2). `setPartition('device')` ends a learner or account partition. An id is 1 to 128 characters of
   `A-Z a-z 0-9 . _ -` (`E-RANGE`). **[playing]**
+- `restart(inputs)` (the `inputs` argument is experimental, added after `2.0.0-next.2`) starts a new run as a new
+  mount with these start inputs would: logic, clips, timers and outputs start again; each named input starts at its
+  value (over a stored knob too), every other input at its `initial`. `inputs` is a plain object `{name: value}`,
+  checked as `set` checks a value (`E-TYPE`, `E-RANGE`, `E-REF-UNKNOWN`); a `Map`, a `Date` or an array is `E-TYPE`.
+  On a HyperSVG mount an undeclared name is skipped with `W-HOST-INPUT-UNKNOWN`, and an input the mount was given
+  that `inputs` does not name goes back to the asset's own `initial`. No `hsvg.changed` is heard for the start values.
+  The restart is one move that holds its inputs, so a diary replays across it (9.6). `restart()` with no inputs keeps
+  the inputs' values, as before. **[playing]**
 - `clearStorage` clears the current partition's stored data, resets `saved` values and knob values to their initial
   values, then restarts; other partitions stay alone (5.1.2). **[playing]**
 - `timeLimits(factor)` sets the ambient `timeLimits` (5.5) as one change with source `host`, checked as a person's
@@ -441,8 +484,8 @@ never names an address).
   page carries it only when one of its documents declares a sound resource or a made sound (`audioSynths`); without
   one, nothing can sound. It counts like an add-on bundle (`capabilityBundleBytes`). Sound stays core: it needs no
   `needs` entry. A HyperSVG page loads it the same way, only for a file that uses sound (10.14).
-- The built bundle is the engine as a packed page carries it: each engine module without its comments, a logic module
-  exactly as its reviewed file (D19). An engine over either limit is `E-ENGINE-SIZE`.
+- The built bundle is the engine as a packed page carries it: each engine module without its comments or the indent
+  of its code lines, a logic module exactly as its reviewed file (D19). An engine over either limit is `E-ENGINE-SIZE`.
 - A module call runs within a declared time budget of at most 1000 ms (12.4).
 - Add-on code is trusted code, not a sandbox: the host's reviewed lock pins each by digest (D26).
 
@@ -529,7 +572,9 @@ Passing one never proves the next. Play tests (A8.5) and reviews (A9.3) are the 
    in `definition`.
 3. Severities: `error` fails; `warning` never fails and marks something likely wrong; `note` reports a `should` rule
    (A11.5) or a feature an export did not carry. Errors and warnings carry a code (`E-`, `W-`); a note carries `rule` or
-   `feature` instead.
+   `feature` instead. A `hint` (added for 2.0 final) never fails and points to a simpler or safer way to write
+   something: it carries an `H-` code (`H-FORMULA-REPEATED`, `H-COLOR-ROLE-FAINT`, `H-INTERLOCK-PATH`) and is listed
+   after the other findings, with its own count.
 4. Static defects fail before packing. Defects found while playing stop the affected experience with the same code.
 5. Exit codes: 0 pass (warnings and notes allowed), 1 invalid content or an `incomplete` output, 2 a usage or file access error.
    A kit tool may check a kit experience against another version of its kit without moving its pin (`--against-kit
@@ -599,13 +644,18 @@ resolve a package name such as `@hypersvg/core/asset`. Use the module's own addr
   `maxLength`), `initial` and current `value`. Any host, tool or experience builds a knobs panel from it; a panel is
   not part of the base. It also has `outputs()`: each output event and record of the asset, `{name, kind}` with
   `kind` `event` or `record`, the names `on` hears. `inputs` are the inputs' values at the start, checked by type and
-  bounds (`E-TYPE`, `E-RANGE`, `E-REF-UNKNOWN` for a name the asset does not declare).
+  bounds (`E-TYPE`, `E-RANGE`; `E-REF-UNKNOWN` for a trigger's name). A name the asset does not declare is skipped:
+  `onError` hears `W-HOST-INPUT-UNKNOWN` and the asset plays with the other start inputs (added for 2.0 final).
 - The `<hypersvg-asset>` element's attributes set the declared inputs by name (case does not matter; `roof-open`
   sets `roofOpen`): a number is read as a number, a boolean is true when present unless `"false"`, text as written.
   A change of attribute sets the input again; removing it gives the declared initial value back. The element has
-  `ready` (a promise of the host API), `inputs()`, `set`, `read` and `on`. It sends `hsvg:changed` for every change of
-  an input and `hsvg:<name>` for each of the asset's output events and records, as DOM events, and `hsvg:error` for a
-  refusal or a fault, with `code` and `message` always (10.16). Until it plays it shows what it holds, such as an
+  `ready` (a promise of the host API), `inputs()`, `set`, `read`, `emit` (added for 2.0 final) and `on`. Before it
+  plays, `set` and `read` throw `E-HOST-CLOSED`, and up to 16 `emit` calls wait and play in order once it plays (a
+  17th is refused with `E-HOST-CLOSED`; a refused file or the element leaving the page rejects those waiting). It sends
+  `hsvg:changed` for every change of an input it hears, `hsvg:settled` when a person lets go (added for 2.0 final)
+  and `hsvg:<name>` for each of the asset's output events and records, as DOM events, and `hsvg:error` for a
+  refusal or a fault, with `code` and `message` always (10.16). `mount` and `mountAsync` send the same events, but
+  `hsvg:error`, on the element they were given (added for 2.0 final). These events do not bubble. Until it plays it shows what it holds, such as an
   `<img>` of the same file.
 - **Stored values.** Each placed copy keys its stored values by a partition (5.1.2, 10.6), `asset-<id>` by default, so
   two copies of one HyperSVG on a page share their stored values. The `partition` option of `mount` and `mountAsync`,
@@ -614,8 +664,9 @@ resolve a package name such as `@hypersvg/core/asset`. Use the module's own addr
 - **Experimental**, added after `2.0.0-next.0` (D65): the element's `colors` attribute gives the host's colours
   (7.7.1) as `role: #rrggbb` entries separated by semicolons: `colors="accent: #bf360c; on-accent: #ffffff"`. Its
   `colors` property reads the attribute as an object and sets it from one (`null` removes it). A change places the
-  file again. A refused set is heard as `hsvg:error` with its warning code; the HyperSVG plays in its author's
-  colours. If the HyperSVG has an input named `colors`, the attribute sets that input instead, as for `theme`.
+  file again. A dropped role or a refused set is heard as `hsvg:error` with its warning code; the HyperSVG plays in
+  the colours that passed and its author's colours for the rest. If the HyperSVG has an input named `colors`, the
+  attribute sets that input instead, as for `theme`.
 - **Experimental**, added in `2.0.0-next.2`: **sleep**. With the mount option `sleep: true`, a HyperSVG with nothing
   scheduled and nothing moving asks the browser for no frames, and one off the screen draws nothing. Its engine time,
   deadlines, rules, outputs, moves and diary are the same as without sleep: on waking (input, `set`, `emit`, any
@@ -633,15 +684,93 @@ resolve a package name such as `@hypersvg/core/asset`. Use the module's own addr
   without checking for sound. The host's mute is not a move: it changes no state, nothing in the fingerprint and
   nothing in a diary.
 - **The latest change wins.** The host (an attribute, `mount`'s inputs, `set`) and a person (a drawn control whose
-  `value` names the knob, 5.11) change one knob. Every change takes effect and is heard as `hsvg.changed` (10.6), so a
-  host panel stays in step with the drawing.
+  `value` names the knob, 5.11) change one knob. Every change takes effect. The host hears it as `hsvg.changed`
+  (10.6): each `set` at once, and a person's drag at most once a frame with its latest value, so a host panel stays in
+  step with the drawing.
 - **Many assets, one player.** Every asset on a page shares one copy of the player's code and of the schemas. Each
-  placed asset is its own experience with its own state, keys and focus.
+  placed asset is its own experience with its own state, keys and focus. Added after `2.0.0-next.2`: a page reads
+  each HyperSVG text once, and runs the safety pass on it once, for all its copies; the schema check is shared by the
+  copies placed with the same start inputs and theme (they make the same package). A refused file is not kept, so it
+  is checked again each time. What plays does not change.
+- **The box** (added after `2.0.0-next.2`). Every mount (`mount`, `mountAsync`, the element) makes an inline element
+  a block, and gives an element with no height and no `aspect-ratio` of its own the proportions of the shown
+  drawing's `viewBox` (CSS `aspect-ratio`), so the art is never drawn into a box of no height. A refused file takes
+  these changes back.
+- **Loading near the screen** (experimental, added after `2.0.0-next.2`). `<hypersvg-asset loading="lazy">`, or the
+  option `loading: 'lazy'` of `mountAsync`, waits until the element comes within 200 px of the screen before the file
+  is fetched, checked and played, as an image with `loading="lazy"` does. The option takes `'lazy'` or `'eager'`
+  (the default), else `E-TYPE`; the attribute loads at once for any other value, and is read when the element joins
+  the page. A lazy mount of an element that never comes near the screen never settles.
+- **The element's `controls` and `facing`** (experimental, added after `2.0.0-next.2`) are the mount options of the
+  same names (10.6). A change of `facing` turns the playing art at once, with no new placing; a change of `controls`
+  places the file again. If the HyperSVG has an input of that name, the attribute sets the input instead.
+- **Checking a file without placing it** (experimental, added after `2.0.0-next.2`). `check(asset, {schemas,
+  fullPlayer})`, from `./asset` and `./asset-lean`, runs the checks `mountAsync` makes on a file without integrity and
+  places nothing. `asset` is the file's text or bytes. It always resolves, never throws, to `{ok, code, message,
+  diagnostics, warnings, id, integrity}`: on `ok`, `integrity` is the file's value for the lean path and `warnings`
+  the checker's findings that are not errors; a refused file has the code and diagnostics a mount would throw. When
+  the checker cannot be set up on the page (no schemas, a schema or full player that does not load), `ok` is `false`
+  with `E-HOST-ERROR`: the page is at fault, not the file. It checks the file, not a placement: start inputs, theme,
+  colours and host words are not part of it. It checks a pinned capability's pins but does not load its module.
 - **Safety stays as it is.** Nothing new arrives while a page plays (D40). The player checks what it is handed
   before anything plays: the record and every member's digest (a changed file is refused), the safety pass below,
   then every document and drawing with the schemas, as mount checks a package (10.12). An asset with anything a packed
   asset cannot hold is refused (`E-ASSET`), and nothing plays. A HyperSVG holds no script; a drawing with one fails
   the drawing check.
+
+**The still picture and `describe()`.** **Experimental**, added after `2.0.0-next.2` (D65). A host often needs the
+asset's first paint as a picture: to show while the player loads, in a list of products, in an e-mail or a server page,
+or for a file it will not play. Only the player knows its first paint and its colour rules, so the player draws it.
+
+```js
+import { stillOf, describe } from '@hypersvg/core/asset';           // Node, a worker or a page: no browser needed
+const { svg, dropped } = stillOf(carSvg, { inputs: { colour: 'ocean' }, colors: { accent: '#bf360c' } });
+const info = describe(carSvg);   // {name, version, viewBox, size, inputs, outputs, roles}
+const still = car.still();        // on a mount: the same picture for the mount's values, theme and colours
+```
+
+- **The first paint.** `stillOf(asset, options)` reads the file as `mount` does (the record, every member's digest,
+  the safety pass), makes a fresh engine, starts it and draws the start scene (and the shell) once at engine time 0,
+  as the page's first paint is drawn. `asset` is the file's text or bytes. The picture is one plain SVG: no tool
+  record, no `data-hsvg-*` or `data-player-*` attribute, no script. It shows wherever an SVG shows, also as an
+  `<img>`.
+- **At the starting values.** `options.inputs` are the starting values, as `mount`'s inputs, checked by type and
+  bounds (`E-TYPE`, `E-RANGE`, `E-REF-UNKNOWN`). Every binding, variant, move, scale, opacity, colour and text then
+  shows as it does at the start with those values: a knob that hides a part, moves it or changes its colour does so in
+  the still too. Each control shows the look the page shows at its first paint (5.11): `disabled` while it is off,
+  else `selected` (a toggle that is on, the chosen option of a choice), else `idle`.
+- **The colour rule of 7.7.1.** `options.colors` are checked as the mount checks them, role by role, against the
+  host's `theme` or every declared theme. A failing pair drops only that role. The result names what was used:
+  `{svg, roles, dropped, warnings}`, with the host colours used (`null` for none), the roles dropped and one
+  `W-HOST-COLOR-CONTRAST` (or `W-HOST-COLOR-VALUE`) record for each, as `onError` would hear them.
+- **Size.** `options.size` (`{width, height}`) is the box the picture is for: it chooses the layout as the player's
+  box does (7.4) and is written as the picture's `width` and `height`. Without it the first layout in list order
+  shows, at the drawing's own size.
+- **Checking.** With `options.schemas` every document and drawing is checked as `mount` checks them. Without it the
+  file is only parsed, as for a file that matched its integrity: check it once on the host's side (`pack --asset`
+  runs the checker). A refused file throws `{code, message}` and nothing is drawn. A HyperSVG that pins a capability
+  (D55) draws only where that capability's record is given (`options.modules`).
+- **On a mount.** The host API of every mount of a package or a HyperSVG (not a packed page) has `still(options)`: the
+  same picture, drawn by a fresh engine from the mount's own starting values, theme and host colours, at the player's
+  own box. `options.inputs`, `options.colors` (another set, checked the same way, neither reported nor kept) and
+  `options.size` change them for that picture only. It returns `null` once the player is stopped or destroyed. The
+  playing mount does not change.
+- **What a still leaves out.** It is one picture, not a page: text fits (7.6) are not measured, so a fitted text shows
+  at its drawn size; nothing has focus; the shell's widgets, captions and other page parts are not drawn.
+- **`describe(asset)`**, and the host API's `describe()` on a mount, return what a host needs to know without playing
+  it, as one object with exactly these keys, in this order:
+  - `name`: the asset's id (the record's `id`, which is the experience's `id`);
+  - `version`: `about.version` when it is text, else `null`;
+  - `minPlayer`: only when the record has one;
+  - `viewBox`: `[x, y, width, height]` of the drawing's root when it is exactly four numbers, else `null`;
+  - `size`: `{width, height}` from the root's `width` and `height` when both are plain numbers or numbers in `px`,
+    else the `viewBox`'s width and height, else `null`;
+  - `inputs`: every input but triggers, in their order, as `{name, type, start, min, max}`: `start` is `initial`,
+    `min` and `max` are `minimum` and `maximum`, and each is `null` where not declared;
+  - `outputs`: the names of the outputs of kind `event` or `record`, as `outputs()` lists them;
+  - `roles`: the colour roles a host may set: every theme's colour roles, with `extends`, in theme order, each once.
+
+  The PHP companion's `describe()` returns the same object.
 
 **Placing an asset with integrity (D56).** Added after `2.0.0-next.0`. A host that checked a HyperSVG once with the
 full checker may skip that check on its pages. It stores the file's integrity value (2.13) on its server and places
@@ -673,6 +802,10 @@ const car = await mountAsync(element, svgBytes, { length: 1.4 }, { integrity: 's
 - A refused element keeps what it holds. A file that does not match shows nothing of itself: the host never approved
   it (D58). A file that matched but is refused later, with nothing held, shows as a still picture: an `<img>` with a
   `blob:` address, which runs no script and loads nothing. Markup from a refused file never enters the page.
+- A file made for a newer player (its `minPlayer`, 10.15; added after `2.0.0-next.2`) is refused with `E-ASSET`,
+  and the message names both versions. With nothing held, the element and `mountAsync` show its still picture, with
+  or without integrity. With integrity, the file's bytes are checked first: a file that does not match is
+  `E-ASSET-INTEGRITY` and shows nothing, whatever its record says. The synchronous `mount()` throws as before.
 - `integrity` is the element's own attribute, as `src` is: it never sets an input, and a change places the file again.
 
 **A file without integrity, and the lean player.** Added in `2.0.0-next.2`. A file placed without integrity is
@@ -771,22 +904,40 @@ its expected result in `expected.json` there.
    record's JSON, then `</metadata>`. The line break is CR LF when the drawing's text after the start tag begins with
    CR LF, and LF otherwise. Nothing else in the drawing changes.
 3. Taking the line out, from its line break to the end of `</metadata>`, gives the drawing's exact bytes back.
+4. Another tool may later put its own items in the same `<metadata>`, beside the record: for example a
+   content-credentials (C2PA) stamp. An item is an element, a comment or a processing instruction, at any place in the
+   block, and the tool may add attributes to the `<metadata>` start tag. The record is the block's one text at its top
+   level (outside every item); white space (space, tab, CR, LF) beside the items does not count. Text inside an item
+   belongs to that tool and is never read as a record. The whole block, items included, is the line that is taken out.
+   Added after `2.0.0-next.2`.
 
-**The JSON.** One object with one key, `asset`. Its value is an object with exactly these five keys:
+**The JSON.** One object with one key, `asset`. Its value is an object with these five keys, and a sixth,
+`minPlayer`, only when the asset needs a player newer than `2.0.0-next.2`:
 
 | Key | Value |
 |---|---|
 | `format` | `"hsvg/2.0"` |
 | `id` | The experience's `id`, matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`. The file is named `<id>.svg`. |
+| `minPlayer` | Only when needed. The lowest player version the asset needs: `major.minor.patch` with an optional pre-release, as semantic versioning writes it (`2.0.0`, `2.0.0-next.3`), no build part. Added after `2.0.0-next.2`. |
 | `drawing` | The folder path of the drawing the file is: the start scene's `drawing`, joined to the folder of the scene's file. |
 | `members` | An object: every file of the asset, the drawing too, mapped to its digest. |
 | `files` | An object: every member but the drawing, mapped to its text as a JSON string. |
+
+**The minimum player.** The packer works `minPlayer` out from what the documents use: the newest of the first
+versions of the formula functions they call and the features they use (`engine/v2/src/min-player.mjs` holds the one
+table). Everything a `2.0.0-next.2` player has is left out, so an asset that uses nothing newer has no `minPlayer`.
+`remap` (5.6.4) first came in `2.0.0`, and so did a form's range item (`{low, high}`, widgets), a text style's
+`colorFont` (rich-text) and a rule of kind `interlock`. Versions compare by semantic versioning's precedence: a pre-release comes before
+its release (`2.0.0-next.2` before `2.0.0`), pre-release parts compare one by one, numbers by value and before words.
+A player compares `minPlayer` with the level it plays: the first version that has everything it plays (`PLAYER` in
+`engine/v2/src/min-player.mjs`), not its own version name. So a player made before that release (`2.0.0-next.2`)
+refuses a `remap` file, while a pre-release of `2.0.0` that already has `remap` plays it.
 
 A writer writes the keys in the order above, the keys of `members` and `files` sorted by UTF-16 code units, and no
 white space between tokens. It writes every `<`, `>` and `&` as `<`, `>` and `&` (lowercase hex). These
 characters only occur inside JSON strings, so the escaped text is the same JSON; the record holds no markup and needs
 no XML escaping. A writer that follows these rules gives the same bytes as `pack --asset`. A reader does not depend on
-the order or the white space; it needs only that the text between `<metadata>` and `</metadata>` holds no `<`.
+the order or the white space; it needs only that the record's text holds no `<`.
 
 **Paths.** Each key of `files` and `members` is a plain relative path: segments joined by `/`, each segment made of
 `A`-`Z`, `a`-`z`, `0`-`9`, `_`, `.` and `-` and starting with a letter, a digit or `_`
@@ -814,19 +965,29 @@ the member's exact bytes, as for a package's members (10.8). The bytes are:
 
 1. The file is within the size limit. Otherwise `E-ASSET`.
 2. Find the end of the root start tag (rule 1 of the file). The text right after it is the line: a line break (CR LF
-   or LF), `<metadata>`, text with no `<`, `</metadata>`. Otherwise `E-ASSET`: the file is no HyperSVG.
-3. The JSON parses to an object whose only key is `asset`; `asset` holds no key but the five; `format` is
-   `hsvg/2.0`; `id` matches its pattern; `drawing` is a string; `members` and `files` are objects. Otherwise
-   `E-ASSET`.
+   or LF), a `<metadata>` start tag (with or without attributes), the block's content, `</metadata>`. The content is
+   text, items (rule 4 of the file) and CDATA sections; each item is closed in order, and `<metadata` appears nowhere in
+   it. Otherwise `E-ASSET`. The block's top level holds exactly one text that is not white space and not CDATA: the
+   record. None (or a CDATA section only): `E-ASSET`, the file is no HyperSVG. Two or more (a second record, or a record
+   cut by an item): `E-ASSET`. So a stamp can never carry a second record, and every reader finds the same one.
+3. The JSON parses to an object whose only key is `asset`. Then, before anything else in `asset`: when it holds
+   `minPlayer`, that is a version (otherwise `E-ASSET`), and a player older than it refuses the file with `E-ASSET`,
+   naming both versions. So a record made for a newer player, which may hold what an older one does not know, is never
+   misread. A reader made before `minPlayer` existed (`2.0.0-next.2` and before) refuses it too, with `E-ASSET`, as a
+   key it does not know (below), without naming the versions. A reader that plays nothing (the PHP companion) returns `minPlayer` and lets its host compare. Then
+   `asset` holds no key but the five and `minPlayer`; `format` is `hsvg/2.0`; `id` matches its pattern; `drawing` is
+   a string; `members` and `files` are objects. Otherwise `E-ASSET`.
 4. `files` does not hold `drawing`; each of its values is a string and each of its keys a plain relative path.
    Otherwise `E-ASSET`.
-5. The drawing's text is the HyperSVG's text with the line taken out.
+5. The drawing's text is the HyperSVG's text with the line taken out; other tools' items go with it. No member
+   digest covers those items. A host's integrity value (10.14) is the digest of the whole file, so it covers them: a file
+   stamped after the host stored its value no longer matches it.
 6. Every name in `members` is a key of `files` or is `drawing`, and every key of `files` and `drawing` is in
    `members`. Otherwise `E-PACKAGE-MEMBER`. Every member's bytes match its digest. Otherwise `E-PACKAGE-DIGEST`.
 7. The drawing holds no `<metadata>`: an asset's drawing carries no tool record of its own (2.13). Otherwise
    `E-ASSET`. Added after `2.0.0-next.0`.
 
-The result is the `id`, the `drawing` and every member's text.
+The result is the `id`, the `drawing`, every member's text, and `minPlayer` when the record has one.
 
 **What the digests prove.** The digests catch accidents, not tampering: a file damaged on the way, cut short, or
 changed by a tool that did not re-pack it. Anyone who changes a file can make the digests again
@@ -840,7 +1001,9 @@ say that a file is the one the host trusted.
 1. reads the file as above;
 2. changes the members' text;
 3. writes the file again with the same `id` and `drawing`: the drawing, then the line, with every digest made again
-   from the new bytes, written as above. The drawing must not hold a `<metadata>` of its own;
+   from the new bytes, written as above. `minPlayer` follows the new files: `pack --asset` and `repack` work it out
+   again; a host that cannot keeps the value it read. The drawing must not hold a `<metadata>` of its own. The new line holds the
+   record alone: other tools' items in the old block are not kept (a stamp made for the old bytes would not match);
 4. checks the files again (10.12). New digests only say that the record matches the files. The check says whether the
    files are still valid: `repacked-cleaned.svg` passes, `repacked-cleaned-mark.svg` (a removed `data-hsvg-motion`)
    does not.
@@ -872,16 +1035,16 @@ name this section does not list follows the rule: new since `2.0.0-next.0` means
 
 | Entry | Stable | Experimental | Internal |
 |---|---|---|---|
-| `./asset` | `mount`, `mountAsync`, `HyperSvgAsset` (the `<hypersvg-asset>` element), `useSchemas`, `sharedSchemas`, `readAsset`, `VERSION`, `elementVersion` | `repack` | `logicPort` |
-| `./asset-lean` | `mountAsync`, `HyperSvgAsset`, `useSchemas`, `sharedSchemas`, `VERSION`, `elementVersion` | — | `place`, `leanLoad`, `bundleCheck`, `logicPort` |
+| `./asset` | `mount`, `mountAsync`, `HyperSvgAsset` (the `<hypersvg-asset>` element), `useSchemas`, `sharedSchemas`, `readAsset`, `VERSION`, `elementVersion` | `repack`, `check`, `stillOf`, `describe` (the still picture, 10.14) | `logicPort` |
+| `./asset-lean` | `mountAsync`, `HyperSvgAsset`, `useSchemas`, `sharedSchemas`, `VERSION`, `elementVersion` | `check` | `place`, `leanLoad`, `bundleCheck`, `readOnce`, `logicPort` |
 | `./mount` | `mount`, `VERSION` | `aiPort`, `pagePort`, `modulePort` (the host ports, 10.7) | — |
 | `./logic` (D60) | `logic`, `fingerprint`, `fingerprintOf`, `stateDocument`, `canonicalJson` | `readAsset`, `VERSION` | the `player` member of `logic()`'s result |
 | `./frame-host` | `connectFrame`, `frameToken` | — | — |
 | `./schemas`, `./schemas/*` | `loadSchemas`; the schema files under `core/` | the schema files under `capabilities/` and `addons/` | — |
 | `./pack` (Node) | `pack`, `packAsset`, `PackError` | — | everything else (`bundle`, `engineSizes`, `bakePlans`, `flattenKit`, …) |
-| `./player` | `VERSION` | `play` | `boot`, `useAudio`, `chooseFrame`, `learnFits`, `reducedUnder`, `linkWithoutHostLine` |
-| The one-file player `engine/v2/web/hypersvg-asset.js` | — | the file and its exports (those of `./asset`) | `checkedParts`, `logicPort` |
-| The lean one-file player `engine/v2/web/hypersvg-asset-lean.js` | — | the file and its exports `mountAsync`, `HyperSvgAsset`, `useSchemas`, `sharedSchemas`, `VERSION`, `elementVersion` | `logicPort` |
+| `./player` | `VERSION` | `play` | `boot`, `useAudio`, `useIdle`, `drag`, `chooseFrame`, `learnFits`, `reducedUnder`, `linkWithoutHostLine` |
+| The one-file player `engine/v2/web/hypersvg-asset.js` | — | the file and its exports (those of `./asset`) | `checkedParts` (with `checkPackage`), `logicPort` |
+| The lean one-file player `engine/v2/web/hypersvg-asset-lean.js` | — | the file and its exports `mountAsync`, `check`, `HyperSvgAsset`, `useSchemas`, `sharedSchemas`, `VERSION`, `elementVersion` | `logicPort` |
 
 `logicPort` (internal) is the logic-only engine of a page player: a frozen object with `VERSION`, `logic`,
 `canonicalJson`, `stateDocument`, `fingerprint`, `fingerprintOf`, `readAsset` and `loadTrusted(files)`. It lets an
@@ -889,12 +1052,15 @@ add-on that records a play use the engine the page already loaded. `loadTrusted`
 the lean mount reads a file that matched its integrity: no schema check. Code that uses it must check the file's
 integrity itself first.
 
+Added after `2.0.0-next.2`: `readAsset`'s result and `describe()` carry `minPlayer` when the record has one (10.15;
+experimental). The constant `NEXT_PLAYER` (`src/min-player.mjs`, the first player with `remap`) is internal.
+
 **Options.**
 
 | Where | Stable | Experimental | Internal |
 |---|---|---|---|
-| `mount()` of a package (10.6) | `schemas`, `host`, `options`, `partition`, `onError`, `timeLimits`, `faultBox`, `nonce`, `clock`, `onMove` | `theme` (D66), `hostWords`, `colors` (D65), `modules`, `capabilities`, `widgets` (a 2.1 draft), `sleep`, `muted` | `test` |
-| HyperSVG mounts (`mount`, `mountAsync`, 10.14) | `schemas`, `partition`, `onError`, `timeLimits`, `integrity`, `faultBox`, `nonce`, `clock`, `onMove` | `theme`, `options`, `hostWords`, `addonBase`, `colors` (D65), `fullPlayer`, `sleep`, `muted` | `test`, `modules` |
+| `mount()` of a package (10.6) | `schemas`, `host`, `options`, `partition`, `onError`, `timeLimits`, `faultBox`, `nonce`, `clock`, `onMove` | `theme` (D66), `hostWords`, `colors` (D65), `modules`, `capabilities`, `widgets` (a 2.1 draft), `sleep`, `muted`, `controls`, `facing` | `test` |
+| HyperSVG mounts (`mount`, `mountAsync`, 10.14) | `schemas`, `partition`, `onError`, `timeLimits`, `integrity`, `faultBox`, `nonce`, `clock`, `onMove` | `theme`, `options`, `hostWords`, `addonBase`, `colors` (D65), `fullPlayer`, `sleep`, `muted`, `controls`, `facing`, `loading` (`mountAsync`) | `test`, `modules` |
 | `logic()` (D60) | `schemas`, `clock`, `epochMs`, `onMove`, `host`, `options`, `storage`, `onError` | `capabilities`, `modules` | — |
 | `connectFrame()` | `channel`, `timeout`, `probe` | — | — |
 | `pack()` | — | `host`, `allow`, `kits`, `test`, `acceptFindings` | `sizes`, `date` |
@@ -903,7 +1069,7 @@ integrity itself first.
 
 | Stable | Experimental | Internal |
 |---|---|---|
-| `on`, `read`, `set`, `emit` (a promise, D59), `picture`, `timeLimits`, `pause`, `resume`, `paused`, `scene`, `restart`, `clearStorage`, `setPartition`, `destroy`; on HyperSVG mounts `inputs()` and `outputs()` | `place(name)`, `seat()` (the `seats` add-on), `ladder()` (the `ladder` add-on), `mute(on)` (the host's mute, 10.14) | `internal` (test mode) |
+| `on`, `read`, `set`, `emit` (a promise, D59), `picture`, `timeLimits`, `pause`, `resume`, `paused`, `scene`, `restart` (its `inputs` argument is experimental), `clearStorage`, `setPartition`, `destroy`; on HyperSVG mounts `inputs()` and `outputs()` | `place(name)`, `seat()` (the `seats` add-on), `ladder()` (the `ladder` add-on), `mute(on)` (the host's mute, 10.14), `bounds()`, `facing(side)`; on mounts of a package or a HyperSVG (not a packed page) `colors(set)` (a refused set keeps the colours in use and gives `refused: true`), `still(options)` and `describe()` | `internal` (test mode) |
 
 The frame link (`connectFrame`, A10.4) carries these calls as stable: `set`, `emit`, `read`, `pause`, `resume`,
 `restart`, `scene`, `clearStorage`, `setPartition`, `on`, `off`, `close` and `ready`.
@@ -912,9 +1078,9 @@ The frame link (`connectFrame`, A10.4) carries these calls as stable: `set`, `em
 
 | Stable | Experimental |
 |---|---|
-| The attributes `src`, `integrity` and `fault-box`; the `nonce` property; any other attribute sets the input of that name (lower case or kebab case) | The attributes `theme`, `addon-base`, `partition` and `colors` (D65), and the `colors` property |
-| `ready`, `host`, `inputs()`, `read()`, `set()`, `on()`, the static `version` | — |
-| The events `hsvg:changed` `{name, value, by}`, `hsvg:<output>`, `hsvg:error` (always `code` and `message`; other fields optional) | — |
+| The attributes `src`, `integrity` and `fault-box`; the `nonce` property; any other attribute sets the input of that name (lower case or kebab case) | The attributes `theme`, `addon-base`, `partition`, `colors` (D65), `loading`, `controls` and `facing`, and the `colors` property |
+| `ready`, `host`, `inputs()`, `read()`, `set()`, `on()`, the static `version` | `emit()` |
+| The events `hsvg:changed` `{name, value, by}`, `hsvg:settled` `{name, value}`, `hsvg:<output>`, `hsvg:error` (always `code` and `message`; other fields optional) | The same events (`hsvg:changed`, `hsvg:settled`, `hsvg:<output>`) on the element that `mount` and `mountAsync` place in |
 | `data-hsvg-refused` on a refused element; `<img data-hsvg-still>` for an approved file that was refused later | — |
 
 - `hsvg:error`'s detail, and what the host's `onError` hears, always has `code` and `message`. A failure with no code
@@ -929,7 +1095,7 @@ The frame link (`connectFrame`, A10.4) carries these calls as stable: `set`, `em
 
 | Stable | Experimental |
 |---|---|
-| `entered`, `ended`, `openUrl`, `firstInput`, `hsvg.changed`; a built-in added later is heard only as `hsvg.<name>` (5.9) | `hookHealth` (the `page` add-on) |
+| `entered`, `ended`, `openUrl`, `firstInput`, `hsvg.changed` (its detail may carry `held: true`), `hsvg.settled`; a built-in added later is heard only as `hsvg.<name>` (5.9) | `hookHealth` (the `page` add-on) |
 | `onMove(move)` with `{t, source, payload}`, the sources of 9.6's table (D62) except `seatInput`, `clock(engineMs)` | the `door` move, `seatInput` (the `seats` add-on, D66) and the add-ons' moves (`ai.arrive` and those of the `page`, `media`, `snapshot` and `seats` add-ons) |
 
 The state document's inner shapes are pinned per engine version (D62), not frozen across 2.x: the fingerprint API is
@@ -937,9 +1103,9 @@ stable; its values may change between versions.
 
 **The command line** (`hypersvg`).
 
-| Stable | Internal |
-|---|---|
-| `init`, `check` (`--json`, `--review`), `test` (`--quick`, `--node-only`, `--min-width`, `--browser required`, `--json`, `--out`), `pack` (`--asset`, `--allow`, `--test`), `unpack` (`--force`), `addon new\|check\|digest\|pin`, `--version`, `--help`; the exit codes (0 pass, 1 findings or an error, 2 usage); the shape of `check --json` | the flags the tools read but the help does not list (`--only`, `--paint`, `--speed`, `--baseline`, …) |
+| Stable | Experimental | Internal |
+|---|---|---|
+| `init`, `check` (`--json`, `--review`), `test` (`--quick`, `--node-only`, `--min-width`, `--browser required`, `--json`, `--out`), `pack` (`--asset`, `--allow`, `--test`), `unpack` (`--force`), `addon new\|check\|digest\|pin`, `--version`, `--help`; the exit codes (0 pass, 1 findings or an error, 2 usage); the shape of `check --json` | `pack --types` (with `--asset`: the `.d.ts` beside the HyperSVG) and `pack --shapes` (shapes that could be shared) | the flags the tools read but the help does not list (`--only`, `--paint`, `--speed`, `--baseline`, …) |
 
 **A packed Experience page.**
 

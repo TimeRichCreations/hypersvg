@@ -1,0 +1,27 @@
+{
+  "format": "hsvg/2.0",
+  "kind": "scene",
+  "id": "charger",
+  "drawing": "charger.svg",
+  "values": {"plugged": {"type": "boolean", "initial": false}},
+  "computed": {"chargeMs": "round(4000 / speed)"},
+  "controls": {
+    "plug": {"kind": "toggle", "target": "plug", "value": "plugged", "event": "plugChanged"},
+    "go": {"kind": "button", "target": "go", "event": "charge", "enabled": "active('ready') || active('full')"},
+    "pace": {"kind": "slider", "axis": "x", "target": "handle", "value": "speed", "range": [0, 160], "positions": 4, "label": "Speed", "valueText": "{{ speed }} of 4"}
+  },
+  "machines": [{"id": "power", "initial": "off", "states": {
+    "off": {"on": {"plugChanged": [{"id": "plug-in", "guard": "plugged", "target": "on"}]}},
+    "on": {"initial": "ready",
+      "on": {"plugChanged": [{"id": "unplug", "guard": "!plugged", "target": "off"}]},
+      "states": {
+        "ready": {"on": {"charge": [{"id": "begin", "target": "charging"}]}},
+        "charging": {"after": [{"delayMs": "chargeMs", "target": "full", "actions": [{"emit": "charged"}]}]},
+        "full": {"on": {"charge": [{"id": "again", "target": "charging"}]}}
+      }}}}],
+  "bindings": [
+    {"target": "battery", "variant": "active('full') ? 'full' : active('charging') ? 'charging' : 'empty'"},
+    {"target": "plug-words", "text": "{{ plugged ? 'Unplug' : 'Plug in' }}"},
+    {"target": "time-words", "text": "Full in {{ numberText(chargeMs / 1000, 1) }} s"}
+  ]
+}

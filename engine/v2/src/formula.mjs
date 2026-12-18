@@ -10,7 +10,7 @@ const UNSAFE = new Set(['__proto__', 'prototype', 'constructor']);
 const RESERVED = new Set(['and', 'or', 'not']);
 const PREC = { '||': 2, '&&': 3, '===': 4, '!==': 4, '<': 5, '<=': 5, '>': 5, '>=': 5, '+': 6, '-': 6, '*': 7, '/': 7, '%': 7 };
 export const FUNCTIONS = {
-  min: [1, 32], max: [1, 32], clamp: [3, 3], floor: [1, 1], ceil: [1, 1], round: [1, 1], pow: [2, 2], sqrt: [1, 1], exp: [1, 1], log: [1, 1], sin: [1, 1], cos: [1, 1], length: [1, 1],
+  min: [1, 32], max: [1, 32], clamp: [3, 3], remap: [5, 5], floor: [1, 1], ceil: [1, 1], round: [1, 1], pow: [2, 2], sqrt: [1, 1], exp: [1, 1], log: [1, 1], sin: [1, 1], cos: [1, 1], length: [1, 1],
   at: [3, 3], includes: [2, 2], lookup: [4, 4], append: [3, 3], filter: [2, 2], count: [2, 2], sum: [2, 2],
   minBy: [2, 2], pick: [2, 2], shuffle: [2, 2], random: [3, 3], active: [1, 1], numberText: [2, 2],
   formatNumber: [3, 3], plural: [2, 2], sort: [2, 3], range: [1, 1], fold: [3, 3],
@@ -179,7 +179,8 @@ const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof
 const num = (v, what) => { if (typeof v !== 'number' || !Number.isFinite(v)) fault(`${what} needs a number, found ${typeOf(v)}`); return v; };
 const bool = (v, what) => { if (typeof v !== 'boolean') fault(`${what} needs a boolean, found ${typeOf(v)}`); return v; };
 const arr = (v, what) => { if (!Array.isArray(v)) fault(`${what} needs an array, found ${typeOf(v)}`); if (v.length > FORMAT.formulaArrayItems) fault(`array over ${FORMAT.formulaArrayItems} items`, 'E-RANGE'); return v; };
-export const deepEqual = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+// The same value, or two plain values that print the same, need no sorted copy.
+export const deepEqual = (a, b) => a === b || (a && b && typeof a == 'object' && typeof b == 'object' ? JSON.stringify(canon(a)) === JSON.stringify(canon(b)) : JSON.stringify(a) === JSON.stringify(b));
 function canon(v) { if (Array.isArray(v)) return v.map(canon); if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])); return v; }
 const finite = (n) => { if (!Number.isFinite(n)) fault('the result is not finite'); return n; };
 
@@ -277,8 +278,8 @@ export function evaluate(tree, scope, budget = { steps: 0 }) {
         if (typeof o === 'string' && Number.isInteger(key) && key >= 0) { const c = points(o, key); if (c !== undefined) return c; }
         if (Array.isArray(o) && typeof key === 'number') { const i = Math.trunc(key); if (i >= 0 && i < o.length && Number.isInteger(key)) return o[i]; fault(`index ${key} is outside the array`); }
         if (o && typeof o === 'object' && !Array.isArray(o) && typeof key === 'string' && Object.prototype.hasOwnProperty.call(o, key)) return o[key];
-        fault(`missing member ${String(key)}`);
-        break;
+        // The object read is kept on the fault: a player may let a reading of a row not there yet wait (4.5 point 8).
+        const e = new FormulaError('E-FORMULA', `missing member ${String(key)}`); e.of = o; throw e;
       }
       case 'un': {
         const v = ev(n.v);
@@ -368,6 +369,18 @@ export function evaluate(tree, scope, budget = { steps: 0 }) {
     switch (f) {
       case 'min': case 'max': { let m = f === 'min' ? Infinity : -Infinity; for (const x of a) { const v = num(x, f); m = f === 'min' ? Math.min(m, v) : Math.max(m, v); } return m; }
       case 'clamp': { const [v, lo, hi] = a.map(x => num(x, 'clamp')); if (lo > hi) fault('clamp low is above high'); return Math.min(hi, Math.max(lo, v)); }
+      // remap (5.6.4, added after 2.0.0-next.2): x's place between inMin and inMax, the same place between outMin and
+      // outMax, clamped to the out range. Either range may run high to low. x at or beyond inMin gives outMin exactly,
+      // at or beyond inMax outMax exactly; inMin equal to inMax gives outMin for x below it, outMax otherwise.
+      case 'remap': {
+        const [x, i0, i1, o0, o1] = a.map(v => num(v, 'remap'));
+        if (i0 === i1) return (x < i0 ? o0 : o1) + 0;
+        const t = finite((x - i0) / (i1 - i0));
+        if (t <= 0) return o0 + 0;
+        if (t >= 1) return o1 + 0;
+        const v = finite(o0 + t * (o1 - o0));
+        return Math.min(Math.max(o0, o1), Math.max(Math.min(o0, o1), v)) + 0;
+      }
       case 'floor': return Math.floor(num(a[0], 'floor'));
       case 'ceil': return Math.ceil(num(a[0], 'ceil'));
       // Ties toward +infinity (5.6.4), from the exact fraction: floor(x + 0.5) would round twice (0.49999999999999994
@@ -476,6 +489,12 @@ export function numberText(n, d) {
 const tcache = new Map();
 export function parseTemplate(src) {
   if (tcache.has(src)) return tcache.get(src);
+  const spans = splitTemplate(src).map(x => (typeof x === 'string' ? x : { f: parse(x.src) }));
+  tcache.set(src, spans);
+  return spans;
+}
+// A template's spans before parsing: text, or {src} of one {{ }} part (the checker reads each part on its own).
+export function splitTemplate(src) {
   if (typeof src !== 'string' || src.length > FORMAT.formulaSource) fault(`template over ${FORMAT.formulaSource} units`, 'E-RANGE');
   const spans = [];
   let lit = '';
@@ -494,11 +513,10 @@ export function parseTemplate(src) {
       else if (c === '}' && d === 0 && src[j + 1] === '}') break;
     }
     if (j >= src.length) fault('unclosed {{ in a template');
-    spans.push({ f: parse(src.slice(i + 2, j)) });
+    spans.push({ src: src.slice(i + 2, j) });
     i = j + 2;
   }
   if (lit) spans.push(lit);
-  tcache.set(src, spans);
   return spans;
 }
 export function renderTemplate(src, scope, budget) {
@@ -522,18 +540,6 @@ export function oneName(src) {
 }
 
 // ---------- text slots (D31.1) ----------
-// A slot whose declaration is text (type string: a text value, input or setting) holds words: a plain string is the
-// text, and {{ }} brings in a formula, as a text binding's template does. Numbers, yes/no values, lists and conditions
-// stay formulas. Decided by the declaration, never by the string.
-export const isTextDecl = (d) => d !== null && typeof d === 'object' && d.type === 'string';
-// What a text slot's source holds: {text} (plain words, \{{ read as {{), {formula} (exactly one {{ f }}: its value as
-// it is), or {template} (words with {{ }} inside: always text). Faults like a template on an unclosed {{.
-export function textSlot(src) {
-  const spans = parseTemplate(src);
-  if (spans.every(s => typeof s === 'string')) return { text: spans.join('') };
-  if (spans.length === 1) return { formula: src.slice(2, -2).trim() };
-  return { template: src };
-}
 // A formula literal of the text s.
 export const quoteText = (s) => JSON.stringify(String(s));
 // The formula a slot's source stands for. Every value slot holds a formula, text in single quotes (D36): the source as

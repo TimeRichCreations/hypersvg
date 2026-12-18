@@ -9,15 +9,18 @@
 // An angle slider (axis angle, K1): its target turns about its pivot (E-PIVOT); range is the turn in degrees from the
 // drawn angle, its span more than 0 and at most 360, inside the target's rotate motion range or rotate * (E-RANGE); no
 // clip track writes the target's rotate (E-WRITER).
-// W-CONTROL-STILL (K1): no binding of the target's axis channel (rotate, translate-x or translate-y; a handle that
-// follows a leader, the leader's) reads the slider's value, directly or through a computed value: the part does not
-// show its value at rest. The suggested binding maps the value's bounds onto the range (say.mjs, mapFormula).
+// W-CONTROL-STILL (K1): the target's axis channel (rotate, translate-x or translate-y; a handle that follows a leader,
+// the leader's too) has a writer of the author (a binding or clip track), so the player does not move the part from
+// the value by itself (src/control-move.mjs), and no binding of that channel reads the slider's value, directly or
+// through a computed value: the part does not show its value at rest. With no such writer there is no warning. The
+// suggested binding maps the value's bounds onto the range (say.mjs, mapFormula).
 // E-TYPE (K1): `held` (press, slider) and `checked` (press) name a boolean value of the block.
 // W-LABEL-HAS-VALUE (E2): a slider's `label` template reads the slider's own `value`, directly or through a computed
 // value. The value is already spoken as the value (and as `valueText`), so a screen reader says it twice.
 // Codes: W-SLIDER-EQUALS, E-RANGE, E-PIVOT, E-WRITER, W-CONTROL-STILL, E-TYPE, W-LABEL-HAS-VALUE.
 import { bindingFor } from './say.mjs';
 import { channelOf } from '../src/binding-words.mjs';
+import { ownWriters } from '../src/control-move.mjs';
 import { markChannel } from '../src/physics.mjs';
 import { parse, parseTemplate } from '../src/formula.mjs';
 import { blockSites, declsFor } from './formula/sites.mjs';
@@ -145,7 +148,7 @@ function turns(o, report) {
     }
     for (const [cid, clip] of Object.entries(o.doc.clips || {})) {
       (Array.isArray(clip?.tracks) ? clip.tracks : []).forEach((t, i) => {
-        if (t?.target === c.target && channelOf(t) === 'rotate') report('E-WRITER', o.file, `/clips/${cid}/tracks/${i}`, `clip ${cid}: track ${t.id ?? i} writes the rotate of ${c.target}, which dial ${id} turns: its binding from the value is the one writer (5.11)`);
+        if (t?.target === c.target && channelOf(t) === 'rotate') report('E-WRITER', o.file, `/clips/${cid}/tracks/${i}`, `clip ${cid}: track ${t.id ?? i} writes the rotate of ${c.target}, which dial ${id} turns; a clip may not turn it: the player turns it from the value, or a rotate binding of yours does. Remove the track, or turn a part inside it (5.11)`);
       });
     }
   }
@@ -165,7 +168,7 @@ function flags(o, exp, report) {
     }
   }
 }
-// A slider whose part does not show its value at rest: no binding of its channel reads the value (5.11).
+// A slider whose part does not show its value at rest: its channel has a writer, and no binding of it reads the value (5.11).
 function still(o, exp, report) {
   const shared = o.doc?.kind === 'scene' || o.doc?.kind === 'shell';
   const binds = Array.isArray(o.doc?.bindings) ? o.doc.bindings : [];
@@ -178,12 +181,17 @@ function still(o, exp, report) {
       let t = c.target;
       for (let i = 0; i < 32; i++) { const lead = f.attrs.get(t)?.['data-hsvg-follow']; if (!lead) break; t = f.local(lead); parts.add(t); }
     }
+    // Nothing of the author writes the channel: the player moves the part from the value by itself.
+    const writers = ownWriters(o.doc, (t) => parts.has(t), ch);
+    if (!writers.length) continue;
     if (binds.some(b => b && parts.has(b.target) && channelOf(b) === ch && reads(o.doc, b, c.value))) continue;
+    const w = writers[0];
+    const by = w.binding ? `binding ${w.binding.id ?? `#${w.index}`}` : `clip ${w.clip}`;
     const what = c.kind === 'dial' ? 'turning part' : 'handle';
     const knob = exp.doc.inputs?.[c.value]?.kind === 'knob' ? exp.doc.inputs[c.value] : undefined;
     const d = knob ?? o.doc.values?.[c.value] ?? (shared ? exp.doc.values?.[c.value] : undefined);
     const unit = c.kind === 'dial' ? 'degrees from its drawn angle' : 'drawing units from its drawn place';
-    report('W-CONTROL-STILL', o.file, `/controls/${id}`, `${c.kind} ${id}: the ${what} ${c.target} does not show its value at rest; bind it to ${c.value}: add the binding ${bindingFor(c, c.target, d)} (5.11). The binding moves it by its number in ${unit}, so it maps the value's bounds onto the range: (v - min) / (max - min) * span`);
+    report('W-CONTROL-STILL', o.file, `/controls/${id}`, `${c.kind} ${id}: the ${what} ${c.target} does not show its value at rest: ${by} writes its ${ch} without reading ${c.value}, so the player does not move it from the value. Remove that writer and the player moves it by itself, or bind it to ${c.value}: ${bindingFor(c, c.target, d)} (5.11). The binding moves it by its number in ${unit}, so it maps the value's bounds onto the range: (v - min) / (max - min) * span`);
   }
 }
 

@@ -142,7 +142,9 @@ host page imports (`engine/v2/web/frame-host.mjs`, `connectFrame(iframe)`). It c
   `emit`, `read`, `on`, `off`, `pause`, `resume`, `restart`, `scene`, `seat`, `clearStorage`, `setPartition` and
   `ladder`. The reply is `{channel, id, ok: true, value}` or `{channel, id, ok: false, error: {code, message}}`.
   `read`, `scene` and `ladder` reply with a value. `emit` replies once the trigger's step is over, with the step's
-  result `{name, payload, outputs}`, as `emit` on the host API resolves (added after `2.0.0-next.0`, D63). Any other
+  result `{name, payload, outputs}`, as `emit` on the host API resolves (added after `2.0.0-next.0`, D63). Since 2.0
+  final that is once the clips the step started have ended (10.6); when the page stops first, the reply is
+  `ok: false` with the code the host API's `emit` rejects with. Any other
   call, or another `v`, is `E-HOST-CALL`. `picture` (10.6) is
   not a frame link call in 2.0: a message is at most 64 KiB. A host that hands in pictures mounts the player in its
   own page.

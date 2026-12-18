@@ -4,6 +4,7 @@
 // - A layout `shape` that is a name must be an inline range, a name in a shape axis, or a standard shape
 //   (E-REF-UNKNOWN, 7.4).
 // - A value's or input's `initial` must satisfy its type and bounds (E-TYPE, E-RANGE, 5.1).
+// - An object type is closed: its `required` lists every property (E-TYPE, 5.1.1).
 import { parseXmlShared } from './xml-shared.mjs';
 import { STANDARD_SHAPES, parseSize, shapeMapsOf } from '../src/layout.mjs';
 import { checkValue } from '../src/runtime.mjs';
@@ -47,6 +48,22 @@ export function check(ctx) {
   };
   const docs = [[exp.file, exp.doc, authored(exp)], ...owners.map(o => [o.file, o.doc, authored(o)])];
   for (const [file, doc, by] of docs) {
+    // Every property of an object is required (5.1.1): a member that `required` leaves out would make a value that
+    // may lack it, which no formula can read safely.
+    for (const kind of ['values', 'inputs', 'outputs']) {
+      const map = doc[kind];
+      for (const [name, decl] of Object.entries(map && typeof map === 'object' ? map : {})) {
+        (function open(t, at) {
+          if (!t || typeof t !== 'object') return;
+          if (t.type === 'array') return open(t.items, `${at}/items`);
+          if (t.type !== 'object' || !t.properties || typeof t.properties !== 'object') return;
+          const req = Array.isArray(t.required) ? t.required : [];
+          const left = Object.keys(t.properties).filter(k => !req.includes(k));
+          if (left.length) report('E-TYPE', file, `${at}/required`, `${name}: an object lists every property in required; ${left.map(k => `"${k}"`).join(', ')} ${left.length > 1 ? 'are' : 'is'} missing there (there are no optional members, 5.1.1)`);
+          for (const [k, v] of Object.entries(t.properties)) open(v, `${at}/properties/${esc(k)}`);
+        })(decl, `/${kind}/${esc(name)}`);
+      }
+    }
     for (const [kind, map] of [['values', doc.values], ['inputs', doc.inputs]]) {
       for (const [name, decl] of Object.entries(map && typeof map === 'object' ? map : {})) {
         if (!decl || typeof decl !== 'object' || decl.initial === undefined || typeof decl.type !== 'string') continue;

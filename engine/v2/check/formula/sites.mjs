@@ -7,10 +7,11 @@
 //   decides: 'guard', 'stored' or 'output' when the value decides behaviour: a guard or condition, a value or input
 //   written, an output or an event's payload (the maths note, W-MATH-UNROUNDED, 5.6.4).
 import { walkBehaviour } from '../refs/walk.mjs';
+import { parse, splitTemplate } from '../../src/formula.mjs';
 import { EFFECT_PARAMS, PHYSICS_BODY_PARAMS } from './params.mjs';
 import { builtinCall, callInputDecl, callName } from '../builtins.mjs';
 import { channelOf, wordOf, valueOf, isMirror } from '../../src/binding-words.mjs';
-import { isTextDecl, textSlot } from '../../src/formula.mjs';
+import { isTextDecl, textSlot } from '../../src/text-slots.mjs';
 import { settingsOf } from '../../src/widgets-of.mjs';
 
 // The ambient settings player.setting writes (src/runtime.mjs AMBIENT_SETTINGS).
@@ -205,12 +206,12 @@ export function blockSites(doc, { experience = false, videoMs = null, decls = de
     const repeat = !widget && u.items !== undefined;
     if (!widget) {
       push(`${p}/items`, u.items, { expect: 'array', ...(repeat ? { repeat: { use: u } } : {}) });
-      push(`${p}/key`, u.key, { itemOk: repeat });
+      push(`${p}/key`, u.key, { itemOk: repeat && u, ...(repeat ? { rowKey: u.id } : {}) });
     }
-    for (const [k, v] of Object.entries(u.with || {})) push(`${p}/with/${esc(k)}`, v, { expect: { input: [u.id, k] }, itemOk: repeat });
+    for (const [k, v] of Object.entries(u.with || {})) push(`${p}/with/${esc(k)}`, v, { expect: { input: [u.id, k] }, itemOk: repeat && u });
     if (u.clock && typeof u.clock === 'object') {
-      push(`${p}/clock/speed`, u.clock.speed, { expect: 'number', itemOk: repeat, range: { lo: 0.01, hi: 100, code: 'E-CLOCK-SPEED', what: `use ${u.id} clock speed` } });
-      push(`${p}/clock/paused`, u.clock.paused, { expect: 'boolean', itemOk: repeat });
+      push(`${p}/clock/speed`, u.clock.speed, { expect: 'number', itemOk: repeat && u, range: { lo: 0.01, hi: 100, code: 'E-CLOCK-SPEED', what: `use ${u.id} clock speed` } });
+      push(`${p}/clock/paused`, u.clock.paused, { expect: 'boolean', itemOk: repeat && u });
     }
   });
   // a scene's own clock (3.10), read in the scene's scope
@@ -267,4 +268,16 @@ export function siteFormula(site) {
   if (site.mode === 'formula') return site.src;
   if (site.mode !== 'text') return null;
   try { return textSlot(site.src).formula ?? null; } catch { return null; }
+}
+
+// The formulas of one site as the engine reads them: [{tree, src}], the site's own formula, or each {{ }} part of a
+// template or text slot (src: then the whole text, as the author wrote it). A site that does not read gives none: the
+// formula family reports it.
+export function siteTrees(site) {
+  const tree = (src) => { try { return [{ tree: parse(src), src }]; } catch { return []; } };
+  if (site.mode === 'formula') return typeof site.src === 'string' ? tree(site.src.trim()) : [];
+  // A template's parts one by one: a part that does not parse (its own E- finding) leaves the others read.
+  let parts;
+  try { parts = splitTemplate(site.src); } catch { return []; }
+  return parts.filter(x => typeof x !== 'string').flatMap(x => tree(x.src).map(t => ({ tree: t.tree, src: site.src })));
 }

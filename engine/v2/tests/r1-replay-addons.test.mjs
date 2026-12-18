@@ -3,7 +3,8 @@
 // these run in the hypersvg-addons checks.
 import fs from 'node:fs';
 import path from 'node:path';
-import { modulePort, aiPort } from '../src/host.mjs';
+import { modulePort } from '../src/host.mjs';
+import { aiPort } from '../src/host-ports.mjs';
 import { logic } from '../src/logic.mjs';
 import { loadExperience, folderSource } from '../src/load.mjs';
 import { sameEveryStep } from './r1-replay.test.mjs';

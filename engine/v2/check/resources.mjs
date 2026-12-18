@@ -1,7 +1,10 @@
 // Resource limits (2.6): the size of each declared file, all sounds and all fonts together, and the decoded length
 // of a sound, against the experience's limits (the format values, raised where it asks, 9.8.1). E-RESOURCE.
+// A font is a WOFF2 file (.woff2) whose bytes are a WOFF2 font (fonts.mjs: its header, table directory and packed
+// tables); anything else named as a font (an SVG, a page, random bytes) is E-RESOURCE.
 // Needs a source with bytes(rel); without it (a packed map) the sizes are not checked here.
 import { UP_TO } from '../src/limits.mjs';
+import { woff2Info } from './fonts.mjs';
 
 const EACH = { sound: 'soundBytesEach', image: 'imageBytesEach', font: 'fontBytesEach', video: 'videoBytesEach', data: 'dataBytesEach', words: 'dataBytesEach', captions: 'dataBytesEach', 'icon-set': 'iconSetBytesEach' };
 const ALL = { sound: 'soundBytesAll', font: 'fontBytesAll' };
@@ -118,6 +121,10 @@ export function check(ctx) {
       const where = `resources.${id}`;
       const each = EACH[r.kind];
       if (bytes.length > L[each]) report('E-RESOURCE', file, where, `${rel} is ${bytes.length} bytes, over ${each} (${L[each]})${raise(each)}`);
+      if (r.kind === 'font') {
+        const f = /\.woff2$/i.test(rel) ? woff2Info(bytes) : { ok: false, why: 'a font resource is a .woff2 file' };
+        if (!f.ok) report('E-RESOURCE', file, where, `font ${id}: ${rel} is no WOFF2 font: ${f.why} (2.6)`);
+      }
       if (r.kind === 'sound') {
         const ms = soundMs(r, bytes);
         if (ms != null && ms > L.soundMsEach) report('E-RESOURCE', file, where, `${rel} plays ${ms} ms, over soundMsEach (${L.soundMsEach})${raise('soundMsEach')}`);

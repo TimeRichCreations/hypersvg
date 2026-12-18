@@ -23,6 +23,7 @@ export const T = {
   nul: () => ({ t: 'null' }),
 };
 const unbounded = (why) => T.num(-INF, INF, why ? { why } : {});
+const showLo = (t, hi) => (t.lo === t.hi ? `${t.lo}` : hi ? `(at most ${t.hi})` : `(at least ${t.lo})`);
 
 // The type a declaration (value, input, output, table column) states. Unknown shapes give `any`.
 export function fromDecl(d) {
@@ -34,21 +35,31 @@ export function fromDecl(d) {
     case 'array': return { t: 'array', item: fromDecl(d.items), max: d.maxItems };
     case 'object': {
       if (!d.properties) return T.obj(null);
-      return T.obj(Object.fromEntries(Object.entries(d.properties).map(([k, v]) => [k, fromDecl(v)])));
+      // A member that `required` leaves out may be absent (a value need not have it, 5.1.1): read it with at().
+      const req = Array.isArray(d.required) ? d.required : null;
+      return T.obj(Object.fromEntries(Object.entries(d.properties).map(([k, v]) => [k, req && !req.includes(k) ? { ...fromDecl(v), absent: true } : fromDecl(v)])));
     }
     default: return T.any();
   }
 }
 
 const same = (a, b) => a.t === b.t;
-// The type that holds either of two results (a conditional, an array's items).
+const bare = (t) => { const o = { ...t }; delete o.opt; delete o.absent; return o; };
+// The type that holds either of two results (a conditional, an array's items). Two kinds give `any` that lists them
+// (of), so a field that needs one kind still sees the other. An object keeps the members of either side; one that
+// only one side has is marked absent: reading it may find none.
 export function join(a, b) {
   if (a.t === 'null' && b.t === 'null') return a;
-  if (a.t === 'null') return { ...b, opt: true };
-  if (b.t === 'null') return { ...a, opt: true };
+  if (a.t === 'null') return { ...bare(b), opt: true };
+  if (b.t === 'null') return { ...bare(a), opt: true };
   const opt = a.opt || b.opt;
-  if (!same(a, b)) return T.any(opt ? { opt } : {});
-  const out = { ...a, ...(opt ? { opt } : {}) };
+  if (!same(a, b) || a.t === 'any') {
+    if ((a.t === 'any' && !a.of) || (b.t === 'any' && !b.of)) return T.any(opt ? { opt } : {});
+    const of = [];
+    for (const x of [...(a.of || [a]), ...(b.of || [b])]) { const i = of.findIndex(y => y.t === x.t); if (i < 0) of.push(bare(x)); else of[i] = join(of[i], bare(x)); }
+    return of.length === 1 ? { ...of[0], ...(opt ? { opt } : {}) } : T.any({ of, ...(opt ? { opt } : {}) });
+  }
+  const out = bare(a); if (opt) out.opt = opt;
   if (a.t === 'number') { out.lo = Math.min(a.lo, b.lo); out.hi = Math.max(a.hi, b.hi); const why = a.why || b.why; if (why) out.why = why; else delete out.why; }
   if (a.t === 'string') {
     if (a.lits && b.lits) out.lits = [...new Set([...a.lits, ...b.lits])]; else delete out.lits;
@@ -56,7 +67,14 @@ export function join(a, b) {
   }
   if (a.t === 'array') out.item = join(a.item || T.any(), b.item || T.any());
   if (a.t === 'object') {
-    if (a.props && b.props) { const keys = Object.keys(a.props).filter(k => Object.hasOwn(b.props, k)); out.props = Object.fromEntries(keys.map(k => [k, join(a.props[k], b.props[k])])); } else out.props = null;
+    if (a.props && b.props) {
+      out.props = {};
+      for (const k of new Set([...Object.keys(a.props), ...Object.keys(b.props)])) {
+        const x = a.props[k], y = b.props[k];
+        out.props[k] = x && y ? join(x, y) : bare(x || y);
+        if (!x || !y || x.absent || y.absent) out.props[k].absent = true;
+      }
+    } else out.props = null;
   }
   return out;
 }
@@ -73,6 +91,7 @@ function widen(t) {
 // Does a type fit a declared type? Returns null when it fits, else a short reason.
 export function misfit(actual, want, label = 'it') {
   if (actual.opt) return `${label} may be null; test it first (5.6.2)`;
+  if (actual.of && want && want.t !== 'any') { for (const x of actual.of) { const m = misfit(x, want, label); if (m) return m.replace(' is ', ' may be '); } return null; }
   if (!want || want.t === 'any' || actual.t === 'any') return null;
   if (actual.t !== want.t) return `${label} is ${actual.t}, the field needs ${want.t}`;
   if (want.t === 'string' && want.lits && actual.lits) {
@@ -131,11 +150,13 @@ export function infer(tree, env, report) {
 
   const want = (t, kind, what) => {
     if (t.opt) { report('type', `${what} reads a value that may be null; narrow it with r === null ? a : f(r) (5.6.2)`); return; }
+    if (t.of) { const x = t.of.find(y => y.t !== 'any' && y.t !== kind); if (x) report('type', `${what} needs ${kind}, may find ${x.t}`); return; }
     if (t.t === 'any' || t.t === kind) return;
     report('type', `${what} needs ${kind}, found ${t.t}`);
   };
   const wantAny = (t, kinds, what) => {
     if (t.opt) { report('type', `${what} reads a value that may be null; narrow it first (5.6.2)`); return; }
+    if (t.of) { const x = t.of.find(y => y.t !== 'any' && !kinds.includes(y.t)); if (x) report('type', `${what} needs ${kinds.join(' or ')}, may find ${x.t}`); return; }
     if (t.t === 'any' || kinds.includes(t.t)) return;
     report('type', `${what} needs ${kinds.join(' or ')}, found ${t.t}`);
   };
@@ -217,6 +238,29 @@ export function infer(tree, env, report) {
     return found;
   }
 
+  // A row read as a value: an object of its declared outputs, or its fallback when its key has no row.
+  function rowObject(r) {
+    const own = T.obj(Object.fromEntries(r.outputs));
+    if (!r.instead) return own;
+    return r.instead.t === 'null' ? { ...own, opt: true } : join(own, r.instead);
+  }
+  // A member of a row (4.5 point 8): the declared output, or, where the key has no row, the fallback's member. fb is
+  // the default of at(row, k, fb); null for a plain member read, which faults if the fallback has no such member.
+  function rowMember(o, lit, fb) {
+    const out = typeof lit === 'string' ? o.outputs.get(lit) : undefined;
+    if (typeof lit === 'string' && !out) report(o.others?.has(lit) ? 'private' : 'unknown', o.others?.has(lit) ? `${lit} of use "${o.id}" is not a declared output value (5.4)` : `use "${o.id}" has no output "${lit}"`);
+    if (!out) return T.any(fb?.t === 'null' ? { opt: true } : {});
+    if (o.opt) report('type', fb ? `at reads a row of "${o.id}" that may be null; give an object as the fallback (5.6.2)` : `a member of a row of "${o.id}" that may be null; give an object as the fallback (5.6.2)`);
+    const alt = o.instead;
+    if (!alt || alt.t === 'null') return fb ? join(out, fb) : out;
+    if (!alt.props) return T.any(fb?.t === 'null' ? { opt: true } : {});
+    const p = Object.hasOwn(alt.props, lit) ? alt.props[lit] : null;
+    if (p && !p.absent && p.t !== 'any' && out.t !== 'any' && p.t !== 'null' && p.t !== out.t) report('type', `the fallback's ${lit} is ${p.t}, but output ${lit} of use "${o.id}" is ${out.t}`);
+    if (p && !p.absent) return join(out, p);
+    if (!fb) { report('unknown', `the fallback object ${p ? 'may have' : 'has'} no member "${lit}"; a key with no row gives the fallback, and reading ${lit} of it faults (5.6.2)`); return p ? join(out, bare(p)) : out; }
+    return join(out, p ? join(bare(p), fb) : fb);
+  }
+
   function member(n) {
     // A role-prefixed content field is matched as one name before member access (5.3.1).
     if (n.o.k === 'name' && !n.o.hsvg && n.key.k === 'lit' && typeof n.key.v === 'string' && ROLE_PREFIXES.has(n.o.v)) {
@@ -235,13 +279,11 @@ export function infer(tree, env, report) {
     }
     if (o.t === 'use') {
       if (!o.outputs) return T.any();
-      if (o.repeated && !o.row) return { ...o, row: true };
+      // A row by key may not be there (its key may leave the list), and a plain read of it then faults: the checker
+      // refuses it and asks for at() with a fallback (5.6, 4.5 point 8).
+      if (o.repeated && !o.row) { report('unknown', `uses.${o.id}${typeof k === 'string' ? `.${k}` : '[...]'}: a row by key may not be there (its key can leave the list), and reading it then faults; read it through at(uses.${o.id}, ${typeof k === 'string' ? `'${k}'` : 'key'}, {}) and its members with at() and a fallback (5.6)`); return { ...o, row: true }; }
       if (typeof k !== 'string') return T.any();
-      const out = o.outputs?.get(k);
-      if (out) return out;
-      if (o.others?.has(k)) report('private', `${k} of use "${o.id}" is not a declared output value (5.4)`);
-      else report('unknown', `use "${o.id}" has no output "${k}"`);
-      return T.any();
+      return rowMember(o, k, null);
     }
     if (o.t === 'visits') return T.num();
     if (o.data) {
@@ -253,6 +295,13 @@ export function infer(tree, env, report) {
     }
     if (o.words) return T.str();
     if (o.opt) { report('type', `a member of a value that may be null; narrow it first (5.6.2)`); return T.any(); }
+    // A value of more than one kind: a member needs every kind to have it, a name an object, an index an array or text.
+    if (o.of) {
+      const ok = typeof k === 'string' ? ['object'] : typeof k === 'number' ? ['array', 'string'] : ['object', 'array', 'string'];
+      const x = o.of.find(y => !ok.includes(y.t));
+      if (x) { report('type', `a member of a value that may be ${x.t === 'array' ? 'an array' : x.t === 'string' ? 'text' : x.t}, which has no ${typeof k === 'string' ? `member "${k}"` : 'members'} (5.6.1)`); return T.any(); }
+      return typeof k === 'number' ? o.of.map(y => (y.t === 'array' ? y.item || T.any() : T.str())).reduce(join) : T.any();
+    }
     if (o.t === 'any') return T.any();
     // As the engine (5.6.1): an array or a string has no named members (write length(x), not x.length), and an
     // index is a whole number.
@@ -266,7 +315,11 @@ export function infer(tree, env, report) {
     if (o.t === 'string') { index('a string'); return T.str(); }
     if (o.t === 'object') {
       if (typeof k === 'string' && o.props) {
-        if (Object.hasOwn(o.props, k)) return o.props[k];
+        if (Object.hasOwn(o.props, k)) {
+          if (o.props[k].absent) report('unknown', `the object may have no member "${k}"; read it with at(x, '${k}', fallback) (5.6.2)`);
+          // A member that may be null stays so: it is narrowed before use (5.6.2).
+          const p = { ...o.props[k] }; delete p.absent; return p;
+        }
         report('unknown', `the object has no member "${k}"`);
       }
       return T.any();
@@ -281,14 +334,17 @@ export function infer(tree, env, report) {
     const a = go(n.l); const b = go(n.r);
     if (op === '===' || op === '!==') return T.bool();
     if (['<', '<=', '>', '>='].includes(op)) { want(a, 'number', op); want(b, 'number', op); return T.bool(); }
-    if (op === '+' && (a.t === 'string' || b.t === 'string') && !a.opt && !b.opt) {
+    const kinds = (x) => (x.of || [x]).map(y => y.t);
+    if (op === '+' && (kinds(a).includes('string') || kinds(b).includes('string')) && !a.opt && !b.opt) {
       // + joins text, and prints a number beside text (D36); a true or false, a list or an object is no text.
-      const ok = (x) => x.t === 'string' || x.t === 'number' || x.t === 'any';
-      if (!ok(a)) report('type', `+ joins text, text and a number, or adds two numbers; found ${a.t} and ${b.t}`);
-      else if (!ok(b)) report('type', `+ joins text, text and a number, or adds two numbers; found ${a.t} and ${b.t}`);
-      return T.str();
+      const ok = (x) => kinds(x).every(t => t === 'string' || t === 'number' || t === 'any');
+      const show = (x) => kinds(x).join(' or ');
+      if (!ok(a) || !ok(b)) report('type', `+ joins text, text and a number, or adds two numbers; found ${show(a)} and ${show(b)}`);
+      return a.t === 'string' || b.t === 'string' ? T.str() : join(T.num(), T.str());
     }
     want(a, 'number', op); want(b, 'number', op);
+    // + on a value of unknown kind may join text as well as add (D36): its kind is not known either.
+    if (op === '+' && [a, b].some(x => x.t === 'any' && !x.of)) return T.any();
     if (a.t !== 'number' || b.t !== 'number') return T.num();
     switch (op) {
       case '+': return T.num(a.lo + b.lo, a.hi + b.hi);
@@ -340,10 +396,20 @@ export function infer(tree, env, report) {
         const [v, lo, hi] = n.a.map(go);
         [v, lo, hi].forEach(t => want(t, 'number', 'clamp'));
         if ([lo, hi].some(t => t.t !== 'number')) return T.num();
+        if (lo.lo > hi.hi) report('range', `clamp's low ${showLo(lo)} is above its high ${showLo(hi, true)}; clamp faults when low is above high (5.6.4)`);
         // A value of unknown type is still bounded by the clamp: anything but a number faults at play.
         const x = v.t === 'number' ? v : T.num();
         const fn = (y, l, h) => Math.min(h, Math.max(l, y));
         return T.num(fn(x.lo, lo.lo, hi.lo), fn(x.hi, lo.hi, hi.hi));
+      }
+      // remap (added after 2.0.0-next.2): clamped to its out range, so the result lies between outMin and outMax
+      // whatever x and the in range are. A value of unknown type is still bounded: anything but a number faults at play.
+      case 'remap': {
+        const ts = n.a.map(go);
+        ts.forEach(t => want(t, 'number', 'remap'));
+        const [o0, o1] = ts.slice(3);
+        if ([o0, o1].some(t => t.t !== 'number')) return T.num();
+        return T.num(Math.min(o0.lo, o1.lo), Math.max(o0.hi, o1.hi));
       }
       case 'floor': case 'ceil': case 'round': {
         const v = arg(0); want(v, 'number', f);
@@ -372,9 +438,44 @@ export function infer(tree, env, report) {
       }
       case 'at': {
         const o = arg(0); const k = arg(1); const fb = arg(2);
+        // A list use reads like an object of its rows by key, and a row like an object of its outputs (4.5 point 8).
+        if (o.t === 'use' && o.outputs && (o.repeated || o.row)) {
+          want(k, 'string', 'at key');
+          // the row, or the fallback when the key has no row: the fallback's members are read too. A fallback that is
+          // another row read gives that row's outputs, or its own fallback.
+          if (o.repeated && !o.row) {
+            const alt = fb.t === 'use' && fb.row && fb.outputs ? rowObject(fb) : fb;
+            if (alt.t === 'object' || alt.t === 'null') return { ...o, row: true, opt: alt.t === 'null', instead: alt };
+            if (alt.t !== 'any') report('type', `the fallback of a row of "${o.id}" is ${alt.t}; a key with no row gives the fallback, so it must be an object (5.6.2)`);
+            return T.any();
+          }
+          const lit = n.a[1]?.k === 'lit' ? n.a[1].v : undefined;
+          return rowMember(o, lit, fb);
+        }
+        // A plain use reads like an object of its output results, and `uses` like an object of its uses (5.4): a name
+        // that is not there gives the fallback.
+        if (o.t === 'use' && !o.repeated && !o.row) {
+          want(k, 'string', 'at key');
+          const lit = n.a[1]?.k === 'lit' ? n.a[1].v : undefined;
+          const out = o.outputs && typeof lit === 'string' ? o.outputs.get(lit) : undefined;
+          return out ? join(out, fb) : o.outputs && typeof lit === 'string' ? fb : T.any(fb.t === 'null' ? { opt: true } : {});
+        }
+        if (o.t === 'uses') {
+          want(k, 'string', 'at key');
+          const lit = n.a[1]?.k === 'lit' ? n.a[1].v : undefined;
+          return typeof lit === 'string' && !env.uses(lit) ? fb : T.any(fb.t === 'null' ? { opt: true } : {});
+        }
         wantAny(o, ['array', 'object'], 'at');
         if (o.t === 'array') { want(k, 'number', 'at index'); return join(o.item || T.any(), fb); }
-        if (o.t === 'object') { want(k, 'string', 'at key'); return T.any(fb.t === 'null' ? { opt: true } : {}); }
+        if (o.t === 'object') {
+          want(k, 'string', 'at key');
+          // A named member: its own type where the object has it, the fallback where it has not, either where it may.
+          const lit = n.a[1]?.k === 'lit' ? n.a[1].v : undefined;
+          if (o.props && typeof lit === 'string') { if (!Object.hasOwn(o.props, lit)) return fb; const p = { ...o.props[lit] }; delete p.absent; return o.props[lit].absent ? join(p, fb) : p; }
+          return T.any(fb.t === 'null' ? { opt: true } : {});
+        }
+        // An array takes an index and an object a name: one key cannot fit a value that may be either.
+        if (o.of && !o.opt) report('type', `at reads a value that may be an array or an object; an array takes an index and an object a name, so one of them faults (5.6.4)`);
         return T.any(fb.t === 'null' ? { opt: true } : {});
       }
       case 'includes': { const l = arg(0); arg(1); want(l, 'array', 'includes'); return T.bool(); }
@@ -401,7 +502,8 @@ export function infer(tree, env, report) {
         rows.push({ item: list.t === 'array' ? (list.item || T.any()) : T.any(), index: T.num(0, MAXITEMS - 1), acc });
         let r;
         try { r = go(n.a[2]); } finally { rows.pop(); }
-        if (start.t !== 'any' && r.t !== 'any' && !r.opt && start.t !== 'null' && r.t !== start.t) report('type', `fold's step gives ${r.t}, but its start is ${start.t}; the result takes start's type (5.6.4)`);
+        const off = (r.of || [r]).find(x => x.t !== 'any' && x.t !== start.t);
+        if (start.t !== 'any' && off && !r.opt && start.t !== 'null') report('type', `fold's step ${r.of ? 'may give' : 'gives'} ${off.t}, but its start is ${start.t}; the result takes start's type (5.6.4)`);
         return widen(r.t === start.t ? join(start, r) : start);
       }
       // filter keeps at most the rows it is given: the list's maxItems still bounds it (4.5, 5.6.4)

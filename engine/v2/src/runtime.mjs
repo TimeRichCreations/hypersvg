@@ -18,6 +18,7 @@ const WHOLE_FIELD = /^\s*\{\{\s*[A-Za-z_][\w.]*\s*\}\}\s*$/; // a text binding t
 // A deadline that runs on its owner's speed (3.10): every one but a line's and a capability's (they keep their rate).
 const scaled = (t) => t.lineRun === undefined && t.cap === undefined;
 const earlier = (a, b) => (!a ? b : !b ? a : b.due < a.due ? b : a);
+const ROW_KEY_UNSAFE = new Set(['__proto__', 'prototype', 'constructor']);
 export class EngineFault extends Error {
   constructor(code, message, address) { super(`${code} ${address || ''}: ${message}`); this.code = code; this.address = address; }
 }
@@ -237,6 +238,9 @@ export class Engine {
   movePayload(k, a) {
     if (k === 'start') return [this.state.ambient];
     if (k === 'setInput' && this.exp.doc.inputs?.[a[0]]?.contentType === 'freeText' && typeof a[1] === 'string') return [a[0], { freeText: a[1].length }, ...a.slice(2)];
+    // restart(starts) (added after 2.0.0-next.2): each start input as a setInput's, so a freeText one by its length only
+    // too (logic-core.mjs feeds it back as that many x).
+    if (k === 'restart' && a[0]) return [Object.fromEntries(Object.entries(a[0]).map(e => this.movePayload('setInput', e)))];
     return a;
   }
   // A fresh run: empty state, stored values read again, the experience block mounted. Listeners stay (10.6 restart).
@@ -247,6 +251,7 @@ export class Engine {
     this.computing = new Set();
     this.cache = new WeakMap(); // computed results (5.2), per mounted block object: Map name -> {f, deps, v}
     this.counters = { events: 0, actions: 0 };
+    this.running = this.reading = this.movedAny = 0;
     this.source = null;
     // Stored values (5.1.2): opts.storage = {session, saved, page, partition, now} from the host, or none.
     this.stored = new Stored(this.exp.doc, this.opts.storage);
@@ -339,46 +344,70 @@ export class Engine {
     (this.wordKeys ??= new WeakMap()).set(map, { ...map }); // a word view's target (wordObject)
     return map;
   }
-  // Mounts a block (scene or component use) at address with input formulas evaluated in the parent's scope.
+  // ---------- blocks and lists (4.5) ----------
+  // A block made at address: its values, its inputs and its uses, all the way down, none started yet (b.wait: 2
+  // while a use's with has not been read, 1 once its inputs are set). A use's inputs come from its with in the
+  // settling's first part (4.5). A scene or the shell mounts and starts here: it settles at once.
   mount(address, kind, defId, parent = null, inputs = {}) {
+    this.build(address, kind, defId, parent, inputs);
+    if (!this.running && !this.reading) this.settle();
+    return address;
+  }
+  build(address, kind, defId, parent, inputs, use = null) {
     const doc = kind === 'scene' ? this.exp.scenes[defId]?.doc : kind === 'shell' ? this.exp.shell?.doc : this.defs[defId]?.doc;
     if (!doc) fault('E-REF-UNKNOWN', `no ${kind} ${defId}`, address);
     this.checkInitials(doc, address, true);
     const values = {};
     for (const [k, v] of Object.entries(doc.values || {})) values[k] = this.stored.value(address, k, v);
-    const ins = {};
-    for (const [k, v] of Object.entries(doc.inputs || {})) if (v.kind !== 'trigger') ins[k] = own(inputs, k) ? inputs[k] : v.from !== undefined ? this.fed(v.from) : clone(v.initial);
-    for (const [k, v] of Object.entries(ins)) {
-      const decl = doc.inputs[k];
-      if (v === undefined) fault('E-KEY-REQUIRED', `input ${k} has no initial and the use gives none`, address);
-      const bad = checkContent(decl, v); if (bad) fault(bad[0], `input ${k}: ${bad[1]}`, address);
+    // inputs null: a use, whose with is read in the settling (wait 2); what its with leaves out takes its initial.
+    const later = inputs === null ? new Set(Object.keys(use?.with || {})) : null, ins = {};
+    for (const [k, v] of Object.entries(doc.inputs || {})) {
+      if (v.kind === 'trigger') continue;
+      ins[k] = later?.has(k) ? clone(v.initial) : own(inputs, k) ? inputs[k] : v.from !== undefined ? this.fed(v.from) : clone(v.initial);
+      if (!later?.has(k)) this.checkInput(address, doc, k, ins[k]);
     }
-    this.state.blocks[address] = { kind, def: defId, parent, values, inputs: ins, machines: {}, uses: [], clips: {}, attach: {}, born: this.state.now };
-    if (kind === 'scene' && this.lines) this.lines.sceneMounted(address); // links on lines:ended wait for their line (3.4)
+    const block = this.state.blocks[address] = { kind, def: defId, parent, values, inputs: ins, machines: {}, uses: [], clips: {}, attach: {}, born: this.state.now, wait: later?.size ? 2 : 1 };
+    for (const u of doc.uses || []) {
+      // A use without `use` is a shell widget (declared or custom, 10.1): the shell's page part draws it. A use
+      // whose block is not defined stops play (9.2), as the checker refuses it on files (E-REF-UNKNOWN).
+      if (u.use === undefined) continue;
+      if (!this.defs[u.use]) fault('E-REF-UNKNOWN', `use ${u.id} names block ${u.use}, which is not defined`, address);
+      // A list's rows come when it is read (the settling's first part); its uses entry holds their keys in order.
+      if (u.items) { block.uses.push({ id: u.id, keys: [] }); continue; }
+      block.uses.push({ id: u.id });
+      this.build(`${address}/${u.id}`, 'component', u.use, address, null, u);
+      this.useClock(`${address}/${u.id}`, u);
+    }
+    return block;
+  }
+  checkInput(address, doc, k, v) {
+    if (v === undefined) fault('E-KEY-REQUIRED', `input ${k} has no initial and the use gives none`, address);
+    const bad = checkContent(doc.inputs[k], v); if (bad) fault(bad[0], `input ${k}: ${bad[1]}`, address);
+  }
+  // The use that mounts a component (its parent's uses entry), or null.
+  useOf(address) {
+    const b = this.state.blocks[address];
+    const m = b?.parent && /\/([^/[]+)(\[([^\]]*)\])?$/.exec(address);
+    return m ? (this.def(b.parent)?.uses || []).find(x => x.id === m[1]) ?? null : null;
+  }
+  // A block's start (5.15.1): its uses start, in declaration order (a list's rows in list order), then its entry,
+  // then its machines. A block an exit or entry took away, or mounted afresh, takes no more of it.
+  startBlock(address) {
+    const block = this.state.blocks[address];
+    if (!block?.wait) return;
+    delete block.wait;
+    const doc = this.def(address);
+    if (block.kind === 'scene' && this.lines) this.lines.sceneMounted(address); // links on lines:ended wait for their line (3.4)
     const owned = this.caps.missingField(doc);
     if (owned) fault('E-NEEDS-MISSING', `${owned.field} needs the ${owned.id} capability, which is not installed`, address);
     this.caps.phase('mount', address, doc);
-    // Uses first (they exist before the parent's entry runs), then entry, then machines (5.15.1).
-    for (const u of doc.uses || []) this.mountUse(address, u);
-    this.runActions(address, doc.entry, 'entry');
-    for (const [mid, m] of Object.entries(doc.machines || {})) this.enterNode(address, mid, [], m);
-    this.caps.phase('entered', address, doc);
-    return address;
-  }
-  mountUse(parent, u) {
-    // A use whose block is not defined stops play (9.2), as the checker refuses it on files (E-REF-UNKNOWN).
-    // A use without `use` is a shell widget (declared or custom, 10.1): the shell's page part draws it.
-    if (u.use === undefined) return;
-    if (!this.defs[u.use]) fault('E-REF-UNKNOWN', `use ${u.id} names block ${u.use}, which is not defined`, parent);
-    if (u.items) {
-      const rows = this.listRows(parent, u);
-      const entry = { id: u.id, keys: [] };
-      this.state.blocks[parent].uses.push(entry);
-      for (const r of rows) { this.useClock(this.mount(`${parent}/${u.id}[${r.key}]`, 'component', u.use, parent, this.useInputs(parent, u, r)), u, r); entry.keys.push(r.key); }
-      return;
+    const here = () => this.state.blocks[address] === block;
+    for (const u of block.uses) {
+      for (const k of u.keys ? [...u.keys] : [null]) { this.startBlock(k === null ? `${address}/${u.id}` : `${address}/${u.id}[${k}]`); if (!here()) return; }
     }
-    this.useClock(this.mount(`${parent}/${u.id}`, 'component', u.use, parent, this.useInputs(parent, u)), u);
-    this.state.blocks[parent].uses.push({ id: u.id });
+    this.runActions(address, doc.entry, 'entry');
+    for (const [mid, m] of Object.entries(doc.machines || {})) { if (!here()) return; this.enterNode(address, mid, [], m); }
+    if (here()) this.caps.phase('entered', address, doc);
   }
   // The rows of a repeated use (4.5): [{item, index, key}] in list order. Duplicate keys fault (E-ID-DUPLICATE).
   listRows(parent, u) {
@@ -387,32 +416,175 @@ export class Engine {
     const seen = new Set();
     return (items || []).map((item, index) => {
       const key = String(this.evalWith(parent, u.key, { item, index }));
+      // A row's address carries its key (one/rows[key]), and formulas read rows by key (uses.rows.<key>): a key that is
+      // empty, holds / [ or ], or is a name no formula reads (__proto__, prototype, constructor) cannot name a row (4.5).
+      if (!key || /[/[\]]/.test(key) || ROW_KEY_UNSAFE.has(key)) fault('E-ID-SHAPE', `use ${u.id}: the key ${JSON.stringify(key)} cannot name a row (4.5)`, parent);
       if (seen.has(key)) fault('E-ID-DUPLICATE', `use ${u.id}: the key ${key} is given twice`, parent);
       seen.add(key);
       return { item, index, key };
     });
   }
-  // A changed list (4.5): uses whose keys remain are kept (their with is read again, with their new item and index,
-  // and their place follows the new order); new keys get new uses; gone keys leave after their exit lists. A key
-  // removed and added again mounts afresh. state.lists counts the changes of key order, so a page draws again.
-  followList(parent, u) {
-    const entry = this.state.blocks[parent]?.uses.find(x => x.id === u.id && x.keys);
-    if (!entry) return;
-    const rows = this.listRows(parent, u);
-    const next = rows.map(r => r.key);
-    const before = entry.keys;
-    if (next.length === before.length && next.every((k, i) => k === before[i])) return;
-    // The new order is set first, so a new row's entry actions, which may refresh uses again, see the list done.
-    entry.keys = next;
-    this.state.lists = (this.state.lists || 0) + 1;
-    const kept = new Set(next); const had = new Set(before);
-    for (const k of [...before].reverse()) if (!kept.has(k)) this.leaveUse(`${parent}/${u.id}[${k}]`);
-    for (const r of rows) if (!had.has(r.key)) this.mount(`${parent}/${u.id}[${r.key}]`, 'component', u.use, parent, this.useInputs(parent, u, r));
-    // Each row's clock reads its item and index (3.10), a kept row's its new ones.
-    for (const r of rows) this.useClock(`${parent}/${u.id}[${r.key}]`, u, r);
+  // A change settles (4.5, 9.2 step 4). Part 1 reads only: every list (its rows matched by key; a new key gets a row,
+  // made but not started; a gone key is off the list at once) and every use's with, in rounds until nothing changes.
+  // Part 2 runs: rows off a list leave (lists in document order, last row first), then the blocks not started start
+  // (in document order). If part 2 changed what a list gives, part 1 runs again: each such return counts one event
+  // (9.8). Inside part 2, an action list is followed by the withs only: no list is read while rows start or leave.
+  settle() {
+    if (this.running || this.reading) return this.withs();
+    const fan = (this.fan ??= {});
+    try {
+      for (let returns = 0; ; returns++) {
+        const moved = this.readAll();
+        if (returns && moved.length && ++this.counters.events > FORMAT.eventsPerTransaction) fault('E-EVENT-LOOP', `rows starting and leaving kept changing their lists: ${moved.join('; ')} (more than ${FORMAT.eventsPerTransaction} events in one transaction, 4.5)`, 'experience');
+        const [off, starts] = this.pending();
+        if (!off.length && !starts.length) return;
+        this.running = 1;
+        try {
+          for (const a of off) this.leaveUse(a);
+          for (const a of starts) this.startBlock(a);
+        } finally { this.running = 0; }
+      }
+    } finally { if (this.fan === fan && !this.running) this.fan = null; }
   }
-  // A use that goes: its exit lists run (the story's leave), then it is unmounted.
-  leaveUse(address) { if (this.leave) this.leave(address); else this.unmount(address); }
+  // Part 1: lists and withs in rounds until nothing changes. Gives the lists whose rows changed, in words.
+  readAll() {
+    this.reading = 1;
+    this.movedAny = 0;
+    const moved = [];
+    try {
+      for (let round = 1; ; round++) {
+        const [lists, listFault] = this.readLists();
+        const [ins, failed] = this.walk();
+        moved.push(...lists);
+        if (lists.length) (this.listLog ??= []).push(...lists);
+        if (!lists.length && !ins.length) { if (listFault || failed) throw listFault || failed; return moved; }
+        if (round >= FORMAT.settleRounds) fault('E-EVENT-LOOP', `one change kept changing ${ins.length ? `the inputs of ${[...new Set(ins)].slice(0, 6).join(', ')}` : `the rows of ${lists.slice(0, 6).join('; ')}`} for ${FORMAT.settleRounds} rounds (4.5)`, 'experience');
+      }
+    } finally { this.reading = 0; }
+  }
+  // Every list of a block whose inputs are set, and not leaving, read and matched by key (4.5). Gives ["list: keys"
+  // for each list whose rows changed, the fault that stands]. A row off its list waits on its entry's off list for
+  // part 2; one that never started goes at once, with no exit. A list that faults keeps its rows and is read again in
+  // the next round, as what it reads may still be settling: like a with, its fault stands only in a round that
+  // changes nothing, so the order of the uses never decides it (4.5 point 1).
+  readLists() {
+    const out = [];
+    let failed = null;
+    for (const addr of Object.keys(this.state.blocks)) {
+      const b = this.state.blocks[addr];
+      if (!b || b.wait === 2 || this.leavingFrom(addr)) continue;
+      for (const u of this.def(addr)?.uses || []) {
+        if (!u.items || u.use === undefined) continue;
+        const entry = b.uses.find(x => x.id === u.id && x.keys);
+        let rows;
+        try { rows = this.listRows(addr, u); } catch (e) { if (!(e instanceof EngineFault)) throw e; failed ??= e; continue; }
+        const at = (k) => `${addr}/${u.id}[${k}]`;
+        (this.rowsNow ??= new Map()).set(`${addr}#${u.id}`, new Map(rows.map(r => [r.key, r])));
+        const next = rows.map(r => r.key), before = entry.keys;
+        if (next.length !== before.length || next.some((k, i) => k !== before[i])) {
+          entry.keys = next;
+          this.state.lists = (this.state.lists || 0) + 1;
+          const kept = new Set(next), had = new Set(before), changed = [];
+          for (const k of [...before].reverse()) {
+            if (kept.has(k)) continue;
+            changed.push(`-${k}`);
+            if (this.state.blocks[at(k)]?.wait) this.unmount(at(k));
+            else { this.offList(at(k)); (entry.off ??= []).push(k); }
+          }
+          for (const k of next) {
+            if (had.has(k)) continue;
+            changed.push(`+${k}`);
+            // A key back before its row left (part 1 reads until nothing changes): it keeps its row.
+            if (entry.off?.includes(k) && this.state.blocks[at(k)]?.off) { entry.off = entry.off.filter(x => x !== k); this.offList(at(k), true); }
+            else this.build(at(k), 'component', u.use, addr, null, u);
+          }
+          if (changed.length) out.push(`${addr === 'experience' ? '' : `${addr} `}${u.id} ${changed.slice(0, 8).join(' ')}`);
+        }
+        // Each row's clock reads its item and index (3.10), a kept row's its new ones.
+        for (const r of rows) this.useClock(at(r.key), u, r);
+      }
+    }
+    return [out, failed];
+  }
+  // Every use's with read again, all inputs of a use at once (4.5): a started use hears a changed input as
+  // changed:<input>; the changed: events of one settling count as one event (9.2). A with that faults is read again
+  // in the next round, as its names may still be settling; in a round that changes nothing it stands. Gives
+  // [the uses whose inputs changed, the fault that stands].
+  walk() {
+    const ins = [];
+    let failed = null;
+    const fan = this.fan ??= {};
+    for (const [addr, b] of Object.entries(this.state.blocks)) {
+      if (b.kind !== 'component' || !b.parent || !this.state.blocks[b.parent] || this.state.blocks[addr] !== b) continue;
+      const u = this.useOf(addr);
+      if (!u) continue;
+      let row;
+      if (u.items) {
+        // A row reads its with with its item and index as the list gave them when last read.
+        row = this.rowsNow?.get(`${b.parent}#${u.id}`)?.get(/\[([^\]]*)\]$/.exec(addr)[1]);
+        if (!row) continue;
+      }
+      let next;
+      try { next = this.useInputs(b.parent, u, row); } catch (e) { if (!(e instanceof EngineFault)) throw e; failed ??= e; continue; }
+      const doc = this.def(addr);
+      const changed = [], set = [];
+      // An input the with leaves empty takes its initial; with none, the with is read again in the next round, as
+      // what it reads may still be settling (the fault stands in a round that changes nothing).
+      try {
+        for (let [k, v] of Object.entries(next)) {
+          if (!(k in (doc.inputs || {}))) continue;
+          if (v === undefined && doc.inputs[k].initial !== undefined) v = clone(doc.inputs[k].initial);
+          if (b.wait === 2 || !deepEqual(v, b.inputs[k])) { this.checkInput(addr, doc, k, v); set.push([k, v]); }
+        }
+      } catch (e) { if (!(e instanceof EngineFault)) throw e; failed ??= e; continue; }
+      for (const [k, v] of set) { if (!deepEqual(v, b.inputs[k])) changed.push(k); b.inputs[k] = v; }
+      // A use not started yet hears nothing: its start reads its inputs as they are.
+      if (b.wait) { if (b.wait === 2) { b.wait = 1; ins.push(addr); } else if (changed.length) ins.push(addr); continue; }
+      for (const k of changed) { this.queue.push({ address: addr, name: `changed:${k}`, payload: {}, fan }); (this.inLog ??= []).push(`${addr}.${k}`); }
+      if (changed.length) ins.push(addr);
+    }
+    return [ins, failed];
+  }
+  // Inside part 2 (and part 1): the withs only, in rounds until none changes.
+  withs() {
+    for (let round = 1; ; round++) {
+      const [ins, failed] = this.walk();
+      if (!ins.length) { if (failed) throw failed; return; }
+      if (round >= FORMAT.settleRounds) fault('E-EVENT-LOOP', `one change kept changing the inputs of ${[...new Set(ins)].slice(0, 6).join(', ')} for ${FORMAT.settleRounds} rounds (4.5)`, 'experience');
+    }
+  }
+  // Part 2's work, in document order: [rows off their lists (each list's last first), blocks not started whose
+  // holder has started or that have none].
+  pending() {
+    const off = [], starts = [];
+    const visit = (a) => {
+      const b = this.state.blocks[a];
+      if (!b || this.leavingFrom(a)) return;
+      if (b.wait) { starts.push(a); return; }
+      for (const u of b.uses) {
+        if (u.off) { for (const k of u.off) off.push(`${a}/${u.id}[${k}]`); delete u.off; }
+        for (const k of u.keys || [null]) visit(k === null ? `${a}/${u.id}` : `${a}/${u.id}[${k}]`);
+      }
+    };
+    for (const [a, b] of Object.entries(this.state.blocks)) if (!b.parent) visit(a);
+    return [off, starts];
+  }
+  // Is this block, or a block it sits in, leaving?
+  leavingFrom(address) {
+    if (!this.leaving?.size && !this.closing?.size) return false;
+    for (let a = address; a; a = this.state.blocks[a]?.parent) { const b = this.state.blocks[a]; if (b && (this.leaving?.has(b) || this.closing?.has(b))) return true; }
+    return false;
+  }
+  // A started row off its list: it waits to leave in part 2, and no longer counts toward the limits (9.8).
+  // A key back on its list before its row left (back true): the row counts again.
+  offList(address, back = false) { const b = this.state.blocks[address]; if (back) delete b.off; else b.off = 1; }
+  // A row that goes: its exit lists run (the story's leave), then it is unmounted.
+  leaveUse(address) {
+    const b = this.state.blocks[address];
+    if (!b) return;
+    if (this.leave) this.leave(address);
+    if (this.state.blocks[address] === b) this.unmount(address);
+  }
   // A kit scene's or shell's input fed by a one-name `with` (kit.mjs, `from`): the experience's value as it is (a tier or
   // language object stays whole, 7.9), else the name read in the experience's scope.
   fed(name) {
@@ -493,7 +665,7 @@ export class Engine {
       if (!b) return;
       gone.push([a, b]);
       delete all[a];
-      for (const u of b.uses || []) { if (u.keys) for (const k of u.keys) walk(`${a}/${u.id}[${k}]`); else walk(`${a}/${u.id}`); }
+      for (const u of b.uses || []) { if (u.keys) for (const k of [...u.keys, ...u.off || []]) walk(`${a}/${u.id}[${k}]`); else walk(`${a}/${u.id}`); }
     };
     walk(address);
     if (this.state.timers.length) this.state.timers = this.state.timers.filter(t => !(t.owner === address || t.owner.startsWith(address + '/')));
@@ -540,7 +712,9 @@ export class Engine {
       },
       find(n) {
         if (own(extra, n)) return extra[n];
-        if (own(b.inputs, n)) return self.contentRead(address, doc.inputs?.[n], b.inputs[n]);
+        // A use's input that its with has not given yet (no initial, 4.5) cannot be read: the reading faults, and is tried
+        // again in the settling's next round.
+        if (own(b.inputs, n)) { if (b.inputs[n] === undefined && b.kind === 'component') fault('E-KEY-REQUIRED', `input ${n} is read before its use gives it (4.5)`, address); return self.contentRead(address, doc.inputs?.[n], b.inputs[n]); }
         if (own(b.values, n)) return b.values[n];
         if (own(doc.computed, n)) return self.computed(address, n);
         if (shared || b.kind === 'experience') {
@@ -579,12 +753,15 @@ export class Engine {
     if (id !== undefined) reading.add(key);
     try { return renderTemplate(text, scope || this.scope(address, extra), this.meter()); } finally { if (id !== undefined) reading.delete(key); }
   }
+  // What `uses` reads (5.3): each use's results, a list's rows by key. A row off its list is gone from it at once, so
+  // a formula that names its key faults (E-FORMULA) and at() gives its fallback (4.5).
   useOutputs(address) {
-    const b = this.state.blocks[address];
     const out = {};
-    for (const u of b.uses) {
-      const one = (addr) => { const d = this.def(addr); const r = {}; for (const [k, o] of Object.entries(d?.outputs || {})) if (o.kind === 'result') Object.defineProperty(r, k, { enumerable: true, get: () => this.eval(addr, o.value) }); return r; };
-      if (u.keys) { out[u.id] = {}; for (const k of u.keys) out[u.id][k] = one(`${address}/${u.id}[${k}]`); } else out[u.id] = one(`${address}/${u.id}`);
+    const one = (addr) => { const d = this.def(addr), r = {}; for (const [k, o] of Object.entries(d?.outputs || {})) if (o.kind === 'result') Object.defineProperty(r, k, { enumerable: true, get: () => this.eval(addr, o.value) }); return r; };
+    for (const u of this.state.blocks[address].uses) {
+      if (!u.keys) { out[u.id] = one(`${address}/${u.id}`); continue; }
+      out[u.id] = {};
+      for (const k of u.keys) out[u.id][k] = one(`${address}/${u.id}[${k}]`);
     }
     return out;
   }
@@ -600,20 +777,20 @@ export class Engine {
   computed(address, n) {
     const key = `${address}#${n}`;
     if (this.computing.has(key)) fault('E-CYCLE', `computed ${n} reads itself`, address);
-    const b = this.state.blocks[address];
     const f = this.def(address).computed[n];
-    let mine = this.cache.get(b);
-    const hit = mine?.get(n);
-    if (hit && hit.f === f && this.fresh(hit.deps)) return hit.v;
     this.computing.add(key);
-    try {
-      const deps = { seen: new Set(), list: [], live: false };
-      const v = this.eval(address, f, undefined, deps);
-      mine = this.cache.get(b); // the evaluation may have cached the computeds it read
-      if (deps.live || !b) mine?.delete(n);
-      else { if (!mine) this.cache.set(b, (mine = new Map())); mine.set(n, { f, deps: deps.list, v }); }
-      return v;
-    } finally { this.computing.delete(key); }
+    try { return this.kept(this.cache, this.state.blocks[address], n, f, (deps) => this.eval(address, f, undefined, deps)); } finally { this.computing.delete(key); }
+  }
+  // A result kept per mounted block b in m (Map key -> {f, deps, v}): used again while it was made with the same f and
+  // every name it read reads the same; else run(deps) makes it again, noting what it reads.
+  kept(m, b, key, f, run) {
+    const hit = m.get(b)?.get(key);
+    if (hit && hit.f === f && this.fresh(hit.deps)) return hit.v;
+    const deps = { seen: new Set(), list: [], live: false };
+    const v = run(deps);
+    if (deps.live || !b) m.get(b)?.delete(key); // read again: the evaluation may have kept the computeds it read
+    else (m.get(b) || m.set(b, new Map()).get(b)).set(key, { f, deps: deps.list, v });
+    return v;
   }
   // Whether every name a cached result read still reads the same. list: reader, value, reader, value, ...
   fresh(list) {
@@ -686,7 +863,9 @@ export class Engine {
   formulaFault(e, text, address) {
     if (!(e instanceof FormulaError)) return overflowFault(e, address);
     if (this.budget && this.budget.steps > FORMAT.formulaStepsPerTransaction) return new EngineFault('E-EVENT-LOOP', `more than ${FORMAT.formulaStepsPerTransaction} formula steps in one ${this.budget.phase || 'transaction'} [${text.slice(0, 120)}]`, address);
-    return new EngineFault(e.code, `${e.message} [${text.slice(0, 120)}]`, address);
+    const f = new EngineFault(e.code, `${e.message} [${text.slice(0, 120)}]`, address);
+    f.of = e.of;
+    return f;
   }
   // An evaluation outside a transaction and the binding phase (host.read of a result output, the frame link's read,
   // the page door's eval, read and template): one budget for the whole call, the same limit as a transaction (9.2),
@@ -704,9 +883,18 @@ export class Engine {
   evalWith(address, f, extra) { return this.eval(address, f, extra); }
   // A slot's value: every value slot holds a formula, text in single quotes (D36), whatever its declaration.
   slot(address, decl, f, extra) { return this.eval(address, f, extra); }
-  template(address, t, extra) {
-    if (!this.budget) return this.outside(() => this.template(address, t, extra));
-    try { return renderTemplate(t, this.scope(address, extra), this.meter()); } catch (e) { throw this.formulaFault(e, t, address); }
+  template(address, t, extra, deps) {
+    if (!this.budget) return this.outside(() => this.template(address, t, extra, deps));
+    try { return renderTemplate(t, this.scope(address, extra, deps), this.meter()); } catch (e) { throw this.formulaFault(e, t, address); }
+  }
+  // A binding's formula, or with text its template (9.2 step 6, 6.8), kept per mounted block as a computed is (5.2):
+  // the result is used again while every name it read reads the same, so a change evaluates again only the bindings
+  // that read what changed. One that reads a name that changes with no write (now, elapsed, uses, spoken, chapter) is
+  // evaluated each time. A kept result costs no formula steps. bindCache false (tests) evaluates every time.
+  bound(address, f, text) {
+    if (typeof f !== 'string') return f;
+    const run = (deps) => this[text ? 'template' : 'eval'](address, f, undefined, deps);
+    return this.bindCache === false ? run() : this.kept(this.bcache ??= new WeakMap(), this.state.blocks[address], f, text, run);
   }
   // The binding phase (9.2 step 6, 9.8): fn (a repaint) runs with its own budget of formula steps.
   bindingPhase(fn) {
@@ -752,40 +940,52 @@ export class Engine {
   }
   enterNode(address, mid, path, node) {
     const b = this.state.blocks[address];
+    if (!b) return;
     b.machines[mid] = [...path];
-    this.moved(address);
+    this.moved();
     this.runActions(address, node.entry, `machine ${mid} entry`);
-    (node.after || []).forEach((t, i) => {
-      const delay = this.eval(address, t.delayMs);
-      if (typeof delay !== 'number' || delay < 1 || delay > 3600000) fault('E-RANGE', `delayMs ${delay} is outside 1..3600000`, address);
-      this.state.timers.push({ ...this.personTimer(delay), seq: this.state.seq++, owner: address, mid, path: [...path], index: i });
-    });
+    if (this.state.blocks[address] !== b) return; // gone, or mounted afresh, in its own entry
+    this.armAfter(address, mid, path, node);
     if (node.states) {
       if (!node.initial || !node.states[node.initial]) fault('E-MACHINE-INITIAL', `${mid}/${path.join('/')} has no valid initial`, address);
       this.enterNode(address, mid, [...path, node.initial], node.states[node.initial]);
     }
   }
+  // A state's after timers, each checked inside 1..3600000 ms. Every entered state arms them this way, also the
+  // parents entered on the way down to a deep target.
+  armAfter(address, mid, path, node) {
+    (node.after || []).forEach((t, i) => {
+      const delay = this.eval(address, t.delayMs);
+      if (typeof delay !== 'number' || delay < 1 || delay > 3600000) fault('E-RANGE', `delayMs ${delay} is outside 1..3600000`, address);
+      this.state.timers.push({ ...this.personTimer(delay), seq: this.state.seq++, owner: address, mid, path: [...path], index: i });
+    });
+  }
   exitTo(address, mid, keep) {
     // Exit from the active leaf up to, not including, depth `keep`.
     const b = this.state.blocks[address];
     const path = b.machines[mid];
-    for (let d = path.length; d > keep; d--) {
-      const p = path.slice(0, d);
-      this.state.timers = this.state.timers.filter(t => !(t.owner === address && t.mid === mid && t.path.length === p.length && t.path.every((x, i) => x === p[i])));
-      this.runActions(address, this.nodeAt(address, mid, p).exit, `machine ${mid} exit`);
-    }
-    if (path.length > keep) this.moved(address);
+    // A state's exit list that ends its own block (a row dropping itself, 4.5) leaves it from inside this exit: that
+    // leave exits only the states above the one exiting now, so no exit list runs twice.
+    const exiting = (this.exiting ??= new WeakMap());
+    let marks = exiting.get(b);
+    if (!marks) exiting.set(b, (marks = {}));
+    const outer = marks[mid];
+    try {
+      for (let d = Math.min(path.length, outer === undefined ? Infinity : outer - 1); d > keep; d--) {
+        const p = path.slice(0, d);
+        marks[mid] = d;
+        this.state.timers = this.state.timers.filter(t => !(t.owner === address && t.mid === mid && t.path.length === p.length && t.path.every((x, i) => x === p[i])));
+        this.runActions(address, this.nodeAt(address, mid, p).exit, `machine ${mid} exit`);
+        if (this.state.blocks[address] !== b) return;
+      }
+    } finally { if (outer === undefined) delete marks[mid]; else marks[mid] = outer; }
+    if (path.length > keep) this.moved();
     b.machines[mid] = path.slice(0, keep);
   }
-  // A machine's state changed in this block. A use's with may read active(...) (5.3): the block's uses are
-  // evaluated again before the next event, as after a value write (refreshMoved, from drain).
-  moved(address) { (this.movedBlocks ??= new Set()).add(address); }
-  refreshMoved() {
-    if (!this.movedBlocks?.size) return;
-    const parents = this.movedBlocks;
-    this.movedBlocks = null;
-    this.refreshUses(parents);
-  }
+  // A machine's state changed. A use's with may read active(...) (5.3): the change settles before the next event, as
+  // after a value write (refreshMoved, from drain).
+  moved() { this.movedAny = 1; }
+  refreshMoved() { if (this.movedAny) { this.movedAny = 0; this.settle(); } }
   findPath(node, id, path = []) {
     if (!node.states) return null;
     for (const [k, s] of Object.entries(node.states)) {
@@ -804,18 +1004,23 @@ export class Engine {
     let k = 0;
     while (k < fromPath.length && k < to.length && fromPath[k] === to[k]) k++;
     const lca = Math.max(0, Math.min(k, fromPath.length - 1, to.length - 1));
+    // A block an action took away, or mounted afresh, takes no more of this transition (4.5).
+    const b = this.state.blocks[address];
+    const gone = () => this.state.blocks[address] !== b;
     this.exitTo(address, mid, lca);
+    if (gone()) return;
     this.runActions(address, t.actions, `transition ${t.id}`);
     // enter toward the target, parent first, then its initial children
     for (let d = lca + 1; d <= to.length; d++) {
+      if (gone()) return;
       const p = to.slice(0, d);
       const node = this.nodeAt(address, mid, p);
-      const b = this.state.blocks[address];
       b.machines[mid] = p;
-      this.moved(address);
+      this.moved();
       if (d < to.length) {
         this.runActions(address, node.entry, `machine ${mid} entry`);
-        (node.after || []).forEach((tt, i) => { const delay = this.eval(address, tt.delayMs); this.state.timers.push({ ...this.personTimer(delay), seq: this.state.seq++, owner: address, mid, path: p, index: i }); });
+        if (gone()) return;
+        this.armAfter(address, mid, p, node);
       } else this.enterNode(address, mid, p, node);
     }
   }
@@ -839,8 +1044,10 @@ export class Engine {
   }
   deliver(ev) {
     const { address, payload } = ev;
-    const doc = this.def(address);
-    const b = this.state.blocks[address];
+    // A row that left (4.5) takes no more events, but a declared output event sent from its exit lists still goes on
+    // to the block that holds its list (ev.left, story.mjs leave).
+    const b = ev.left?.b ?? this.state.blocks[address];
+    const doc = ev.left?.doc ?? this.def(address);
     if (!doc || !b) return; // the owner is gone (a link ended it)
     // A built-in value's change (ev.builtin) is heard as changed:hsvg.<n>, or as a bare changed:<n> that no author's
     // name hides; an author's own change only as changed:<n>.
@@ -849,7 +1056,13 @@ export class Engine {
     const name = ev.name;
     const extra = { event: payload };
     const passes = (r) => r.guard === undefined || this.eval(address, r.guard, extra) === true;
-    for (const [mid, machine] of Object.entries(doc.machines || {})) {
+    // A block mounted afresh at its address is another block: the event is not the new one's. A block that left (a
+    // row off its list) runs nothing more of it, but a declared output event it heard still goes on to its holder, if
+    // that is the same block (4.5 point 5).
+    const holder = this.state.blocks[b.parent];
+    const left = () => this.state.blocks[address] !== b;
+    let gone = ev.left ? 1 : 0;
+    for (const [mid, machine] of Object.entries(gone ? {} : doc.machines || {})) {
       const path = b.machines[mid];
       if (!path) continue;
       for (let d = path.length; d >= 0; d--) {
@@ -858,18 +1071,22 @@ export class Engine {
         const r = list?.find(passes);
         if (r) { this.withEvent(extra, () => this.transition(address, mid, path.slice(0, d), r)); break; }
       }
+      if ((gone = left())) break;
     }
-    const list = doc.on?.[keyIn(doc.on)];
-    const r = list?.find(passes);
-    if (r) this.withEvent(extra, () => this.runActions(address, r.actions, `reaction ${entryKey(doc, r)}`));
+    if (!gone) {
+      const r = doc.on?.[keyIn(doc.on)]?.find(passes);
+      if (r) this.withEvent(extra, () => this.runActions(address, r.actions, `reaction ${entryKey(doc, r)}`));
+      gone = left();
+    }
+    if (gone && (b.kind !== 'component' || this.state.blocks[b.parent] !== holder)) return;
     // A declared output event goes on to the parent, or to the story graph for a scene (5.12, 3.3). A scene's event that
     // a story link hears needs no outputs entry (D31.4): it is a payload-free output event.
     const out = doc.outputs?.[name];
     const heard = !out && (b.kind === 'scene' || b.kind === 'shell') && !name.includes(':') && this.linkHears?.(address, name);
     if ((out?.kind === 'event' || heard) && !ev.forwarded) {
       if (b.kind === 'component' && b.parent) {
-        const m = /\/([^/[]+)(\[([^\]]*)\])?$/.exec(address);
-        this.queue.push({ address: b.parent, name: `${m[1]}.${name}`, payload: m[3] !== undefined ? { ...payload, itemKey: m[3] } : payload });
+        const [, id, , k] = /\/([^/[]+)(\[([^\]]*)\])?$/.exec(address);
+        this.queue.push({ address: b.parent, name: `${id}.${name}`, payload: k != null ? { ...payload, itemKey: k } : payload });
       } else if (b.kind === 'scene' || b.kind === 'shell') this.onOutcome?.(address, name, payload);
       else if (b.kind === 'experience') this.state.outputs.push({ name, ...payload });
     } else if (!out && (b.kind === 'scene' || b.kind === 'shell') && !ev.forwarded && this.caps.has(name.slice(0, Math.max(0, name.indexOf(':'))))) {
@@ -893,7 +1110,10 @@ export class Engine {
     const outer = this.written;
     const mine = !outer;
     if (mine) this.written = new Map();
-    for (const a of list) this.action(address, a, where);
+    // A block that an action took away (a row off its list, 4.5) runs nothing more; a block mounted afresh at the
+    // same address is another block, so the rest of this list is not its own either.
+    const owner = this.state.blocks[address];
+    for (const a of list) { if (this.state.blocks[address] !== owner) break; this.action(address, a, where); }
     if (mine) {
       const changed = [...this.written.values()].filter(w => !deepEqual(w.before, this.state.blocks[w.at]?.values[w.name]));
       this.written = null;
@@ -903,54 +1123,11 @@ export class Engine {
         this.fanOut(hearers, `changed:${w.name}`);
         if (w.at === 'experience') this.feed(w.name);
       }
-      if (changed.length) this.refreshUses();
-    }
-  }
-  // Every use's with is evaluated again; a changed input is written and heard as changed:<input>. parents (a Set of
-  // block addresses) limits it to the uses of those blocks.
-  refreshUses(parents = null) {
-    // Repeated uses follow their lists first (4.5).
-    for (const addr of Object.keys(this.state.blocks)) {
-      if (parents && !parents.has(addr)) continue;
-      const b = this.state.blocks[addr];
-      if (!b) continue;
-      for (const u of this.def(addr)?.uses || []) if (u.items && u.use !== undefined) this.followList(addr, u);
-    }
-    const lists = new Map();
-    const fans = new Map(); // one fan-out per input name: the changed: events of one refresh count as one (9.2)
-    for (const [addr, b] of Object.entries(this.state.blocks)) {
-      if (b.kind !== 'component' || !b.parent || !this.state.blocks[b.parent]) continue;
-      if (parents && !parents.has(b.parent)) continue;
-      const pdoc = this.def(b.parent);
-      const m = /\/([^/[]+)(\[([^\]]*)\])?$/.exec(addr);
-      const u = (pdoc.uses || []).find(x => x.id === m[1]);
-      if (!u) continue;
-      let row;
-      if (u.items) {
-        // A kept row reads its with again with its item and index in the list as it is now.
-        const at = `${b.parent}#${u.id}`;
-        if (!lists.has(at)) lists.set(at, new Map(this.listRows(b.parent, u).map(r => [r.key, r])));
-        row = lists.get(at).get(m[3]);
-        if (!row) continue;
-      }
-      const next = this.useInputs(b.parent, u, row);
-      const doc = this.def(addr);
-      const changed = [];
-      for (const [k, v] of Object.entries(next)) {
-        if (!(k in (doc.inputs || {}))) continue;
-        if (!deepEqual(v, b.inputs[k])) {
-          const bad = checkContent(doc.inputs[k], v); if (bad) fault(bad[0], `input ${k}: ${bad[1]}`, addr);
-          b.inputs[k] = v; changed.push(k);
-        }
-      }
-      for (const k of changed) {
-        if (!fans.has(k)) fans.set(k, {});
-        this.queue.push({ address: addr, name: `changed:${k}`, payload: {}, fan: fans.get(k) });
-      }
+      if (changed.length) this.settle();
     }
   }
   action(address, a, where) {
-    if (++this.counters.actions > FORMAT.actionsPerTransaction) fault('E-EVENT-LOOP', `more than ${FORMAT.actionsPerTransaction} actions in one transaction`, address);
+    if (++this.counters.actions > FORMAT.actionsPerTransaction) fault('E-EVENT-LOOP', `more than ${FORMAT.actionsPerTransaction} actions in one transaction${this.loopWhere()}`, address);
     const extra = this.eventExtra;
     const E = (f) => this.eval(address, f, extra);
     // The engine's own writes (a control's value, a capability's write) carry the value itself, never a formula.
@@ -1242,9 +1419,14 @@ export class Engine {
   humanOnly(address, what, exempt = false) { if (!exempt && this.source !== 'person') fault('E-HUMAN-ONLY', `${what} needs a person's trusted activation; source is ${this.source}`, address); }
   resetSaved(settings) {
     // Every block's session and saved values take their initials; the stored copies go (5.1.2).
-    for (const [address, b] of Object.entries(this.state.blocks)) for (const [k, v] of Object.entries(this.def(address)?.values || {})) if (['session', 'saved'].includes(v.lifetime)) b.values[k] = clone(v.initial);
+    // Each is a write of the action list that resets them (changed:<name>, 9.2 step 4); a knob's reset is an input write.
+    const w = this.written;
+    for (const [address, b] of Object.entries(this.state.blocks)) for (const [k, v] of Object.entries(this.def(address)?.values || {})) if (['session', 'saved'].includes(v.lifetime)) {
+      if (w && !w.has(`${address}#${k}`)) w.set(`${address}#${k}`, { at: address, name: k, before: clone(b.values[k]) });
+      b.values[k] = clone(v.initial);
+    }
     this.stored.reset(settings);
-    if (settings) for (const item of this.exp.doc.addons?.widgets?.settings?.items || []) { const d = this.exp.doc.inputs?.[item.knob]; if (d) this.state.blocks.experience.inputs[item.knob] = clone(d.initial); }
+    if (settings) for (const item of this.exp.doc.addons?.widgets?.settings?.items || []) { const d = this.exp.doc.inputs?.[item.knob]; if (d) this.writeInput(item.knob, clone(d.initial)); }
     this.state.deliveries.push({ kind: 'resetSaved', settings });
   }
 
@@ -1368,6 +1550,8 @@ export class Engine {
     this.queue = [];
     this.source = source;
     this.counters = { events: 0, actions: 0 };
+    this.running = this.reading = this.movedAny = 0;
+    this.fan = this.rowsNow = this.evLog = this.listLog = this.inLog = null;
     this.budget = { steps: 0 };
     this.state.deliveries = [];
     this.state.outputs = [];
@@ -1377,7 +1561,7 @@ export class Engine {
       this.checkBindings(this.changedBlocks(snapshot)); // 9.2 step 6, for every source: a binding fault rolls the change back
     } catch (e) {
       this.restore(snapshot);
-      this.movedBlocks = null;
+      this.movedAny = 0;
       this.queue = queue;
       this.source = null;
       e = overflowFault(e);
@@ -1413,9 +1597,9 @@ export class Engine {
       for (const a of addrs) {
         for (const bd of this.def(a)?.bindings || []) {
           try {
-            if (typeof bd.text === 'string' && !WHOLE_FIELD.test(bd.text)) this.template(a, bd.text);
-            if (typeof bd.label === 'string') this.template(a, bd.label);
-            for (const k of ['visible', 'variant', 'color', 'move', 'rotate', 'scale', 'opacity', 'draw']) if (bd[k] !== undefined) this.eval(a, bd[k]);
+            if (typeof bd.text === 'string' && !WHOLE_FIELD.test(bd.text)) this.bound(a, bd.text, 1);
+            if (typeof bd.label === 'string') this.bound(a, bd.label, 1);
+            for (const k of ['visible', 'variant', 'color', 'move', 'rotate', 'scale', 'opacity', 'draw']) if (bd[k] !== undefined) this.bound(a, bd[k]);
           } catch (e) {
             if (e instanceof EngineFault) e.message = `binding ${entryKey(this.def(a), bd)}: ${e.message}`;
             throw e;
@@ -1440,11 +1624,19 @@ export class Engine {
     if (this.onDeliveryError) { try { this.onDeliveryError(d); return; } catch { /* the callback failed too */ } }
     console.error('hsvg deliver phase:', d);
   }
+  // What a loop ran through, for its fault (4.5 point 3): the last events, the lists whose keys changed and the use
+  // inputs that changed in this transaction, each the latest few, once each.
+  loopWhere() {
+    const last = (a, n) => { const o = []; for (const x of [...(a || [])].reverse()) if (!o.includes(x) && o.push(x) >= n) break; return o.reverse(); };
+    const ev = last(this.evLog, 4), li = last(this.listLog, 3), ins = last(this.inLog, 4);
+    return `${ev.length ? `; the loop ran through ${ev.join(', ')}` : ''}${li.length ? `; lists that changed: ${li.join('; ')}` : ''}${ins.length ? `; inputs that changed: ${ins.join(', ')}` : ''}`;
+  }
   drain() {
     this.refreshMoved();
     while (this.queue.length) {
       const ev = this.queue.shift();
-      if (!ev.fan?.counted && ++this.counters.events > FORMAT.eventsPerTransaction) fault('E-EVENT-LOOP', `more than ${FORMAT.eventsPerTransaction} events in one transaction`);
+      if (!ev.fan?.counted && ++this.counters.events > FORMAT.eventsPerTransaction) fault('E-EVENT-LOOP', `more than ${FORMAT.eventsPerTransaction} events in one transaction${this.loopWhere()}`, 'experience');
+      (this.evLog ??= []).push(`${ev.address} ${ev.name}`);
       if (ev.fan) ev.fan.counted = true;
       if (this.budget && this.budget.steps > FORMAT.formulaStepsPerTransaction) fault('E-EVENT-LOOP', `more than ${FORMAT.formulaStepsPerTransaction} formula steps in one transaction`);
       this.deliver(ev);
@@ -1534,6 +1726,7 @@ export class Engine {
   asSeat(actor, name, source, fn) {
     const r = this.transaction(source, () => {
       if (!actor) return fn();
+      if (!this.seatHook) fault('E-NEEDS-MISSING', 'a seat\'s input needs the seats capability, which this module does not run', 'experience');
       this.actor = actor;
       this.seatHook.step(actor, name, () => { fn(); this.drain(); });
     });
@@ -1554,7 +1747,7 @@ export class Engine {
       const decl = this.exp.doc.inputs?.[name];
       if (decl?.kind !== 'trigger') fault('E-SEAT-INPUT', `${name} is not a trigger, a control or a choice link`, 'experience');
       const p = payload ?? {};
-      const bad = decl.payload ? checkValue(decl.payload, p) : Object.keys(p).length ? ['E-TYPE', 'the trigger takes no payload'] : null;
+      const bad = decl.payload ? checkValue(decl.payload, p) : !isObj(p) || Object.keys(p).length ? ['E-TYPE', 'the trigger takes no payload'] : null;
       if (bad) fault(bad[0], `${name}: ${bad[1]}`, 'experience');
       this.queueTrigger(name, p);
     });
@@ -1716,7 +1909,7 @@ export class Engine {
     this.state.deliveries.push({ kind: 'input', name, value: clone(value), source: this.source });
     this.queueAll(`changed:${name}`, false);
     this.feed(name);
-    this.refreshUses();
+    this.settle();
   }
   // A person's ambient setting (5.15.1): voice, muted, volume or reducedMotion. Only a value that differs is a change
   // (9.2 step 4). Inside a step.

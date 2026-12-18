@@ -2,7 +2,8 @@
 // refuse a type that does not fit the field, and prove the ranges the fields need.
 // Codes: E-FORMULA, E-REF-UNKNOWN, E-REF-PRIVATE, E-NAME-SHADOW, E-CYCLE, E-TYPE, E-RANGE, E-MOTION-RANGE, E-CLOCK-SPEED,
 // and the notes W-MATH-UNROUNDED and W-LOOKUP-ARRAY.
-import { parse, parseTemplate, textSlot } from '../../src/formula.mjs';
+import { parse, parseTemplate } from '../../src/formula.mjs';
+import { textSlot } from '../../src/text-slots.mjs';
 import { walkBehaviour } from '../refs/walk.mjs';
 import { infer, fromDecl, misfit, T } from './infer.mjs';
 import { blockSites, declsFor } from './sites.mjs';
@@ -148,6 +149,17 @@ export function check(ctx) {
   const has = (scope, n) => !!scope && (scope.names.has(n) || scope.computed.has(n));
   const declaredIn = (scope) => (n) => has(scope, n) || has(scope.parent, n);
   const builtin = (n) => AMBIENT[n];
+  // A repeated use's item: an item of what its items formula gives (4.5), or any where that is not proven.
+  const itemTypes = new WeakMap();
+  function itemOf(scope, u) {
+    if (typeof u?.items !== 'string') return T.any();
+    if (!itemTypes.has(u)) {
+      itemTypes.set(u, T.any());
+      let t; try { t = infer(parse(u.items), envFor(scope), () => {}); } catch { t = T.any(); }
+      itemTypes.set(u, t.t === 'array' && t.item && !t.opt ? t.item : T.any());
+    }
+    return itemTypes.get(u);
+  }
   function envFor(scope, { eventOk = false, itemOk = false, extra, uses, states } = {}) {
     return {
       // A repeated use's item and index are row names of its fields (4.5): they hide an author's own item.
@@ -158,7 +170,7 @@ export function check(ctx) {
       uses: uses || usesOf({ scope }),
       table: tableOf(scope),
       name: (n) => {
-        if ((n === 'item' || n === 'index') && itemOk) return n === 'item' ? T.any() : T.num(0, 1023);
+        if ((n === 'item' || n === 'index') && itemOk) return n === 'item' ? itemOf(scope, itemOk) : T.num(0, 1023);
         return lookup(scope, n, extra);
       },
     };
@@ -273,8 +285,14 @@ export function check(ctx) {
       const m = misfit(t, want, 'the formula');
       if (m) at(m.includes(', outside ') ? 'E-RANGE' : 'E-TYPE', `${what}: ${m}`);
       // A write whose every result is out of the value's bounds always faults (5.1, 9.2): `set score to 5` with
-      // maximum 3, or a text longer than maxLength (stress test B, K2e). A formula that may fit is the player's to test.
-      else if (e && e.decl) outOfBounds(t, want, (msg) => at('E-RANGE', `${what}: ${msg}; every write is checked against the bounds and a failing one faults (5.1)`));
+      // maximum 3, or a text longer than maxLength (stress test B, K2e); so does a with whose every result is out of the
+      // input's bounds (2.9). A formula that may fit is the player's to test.
+      else if (e && (e.decl || e.input)) outOfBounds(t, want, (msg) => at('E-RANGE', `${what}: ${msg}; every ${e.decl ? 'write' : 'input'} is checked against the bounds and a failing one faults (5.1)`));
+    }
+    // A row's key is text in its address: an object, or an array of objects, never makes one (4.5).
+    if (site.rowKey && t) {
+      const never = (x) => x.t === 'object' || (x.t === 'array' && x.item && never(x.item)) || (x.of && x.of.every(never));
+      if (never(t)) at('E-ID-SHAPE', `use ${site.rowKey}: the key is ${t.t === 'array' ? 'a list of objects' : 'an object'}, which cannot name a row; give a string, such as a member of the item (4.5)`);
     }
     // the range the field needs
     if (site.range) {

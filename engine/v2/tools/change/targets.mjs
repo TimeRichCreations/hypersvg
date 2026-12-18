@@ -3,7 +3,8 @@
 // field), a waiver (`<document id>/waivers`), a review (`<document id>/review`), a kit experience's kit pin
 // (`<experience id>/kit`) and a document path with a JSON pointer (`blocks/ride-out.json#/inputs/windStrength`).
 import { literalOf, kitPin } from '../../src/kit.mjs';
-import { isTextDecl, slotFormula } from '../../src/formula.mjs';
+import { slotFormula } from '../../src/formula.mjs';
+import { isTextDecl } from '../../src/text-slots.mjs';
 import { faceOf, promoted } from './rights.mjs';
 import { join, dirOf, readWords } from './folder.mjs';
 

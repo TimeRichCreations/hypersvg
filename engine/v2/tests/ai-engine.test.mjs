@@ -5,7 +5,7 @@ import { Player as BasePlayer } from '../src/story.mjs';
 import { granting, addonCode } from './helpers.mjs';
 const Player = granting(BasePlayer); // a host that gives what the experience asks (D31: no profile, no grant)
 import { loadExperience, folderSource } from '../src/load.mjs';
-import { aiPort } from '../src/host.mjs';
+import { aiPort } from '../src/host-ports.mjs';
 const { normalise, words, matchIntent, answerProblem } = await addonCode('../src/ai.mjs', import.meta.url) ?? {};
 import { repo, schemas, eq, ok } from './helpers.mjs';
 

@@ -10,7 +10,8 @@
 //   same knob, and the attribute set again takes effect; each change is heard as hsvg:changed with who made it;
 // - the car's events reach on() and the DOM (hsvg:engineStarted);
 // - a tall box shows the car's tall layout;
-// - mount(element, assetSvg, inputs) with the lamp fixture: inputs checked, events heard;
+// - mount(element, assetSvg, inputs) with the lamp fixture: inputs checked (a name the asset does not declare is
+//   skipped with a warning), events heard;
 // - refused assets: a tampered member (E-PACKAGE-DIGEST), an SVG with no record (E-ASSET), a resealed asset with a
 //   script in its drawing (the drawing check): nothing plays and the fallback stays.
 // Playwright must already be installed (PW_PATH; PW_CHANNEL=chrome uses the installed browser).
@@ -74,7 +75,7 @@ const virtual = {
 <hypersvg-asset id="tampered" src="/tampered.svg"><img src="/lamp.svg" alt="fallback"></hypersvg-asset>
 <hypersvg-asset id="plain" src="/plain.svg"><img src="/lamp.svg" alt="fallback"></hypersvg-asset>
 <hypersvg-asset id="scripted" src="/scripted.svg"><img src="/lamp.svg" alt="fallback"></hypersvg-asset>`],
-  '/mount.html': ['text/html', `<!doctype html><meta charset="utf-8"><div id="a" style="width:400px;height:300px"></div><div id="b" style="width:400px;height:300px"></div>
+  '/mount.html': ['text/html', `<!doctype html><meta charset="utf-8"><div id="a" style="width:400px;height:300px"></div><div id="b" style="width:400px;height:300px"></div><div id="c" style="width:400px;height:300px"></div>
 <script type="module">
 import { mount, sharedSchemas } from '/engine/v2/web/asset-web.mjs';
 const svg = await fetch('/lamp.svg').then(r => r.text());
@@ -82,7 +83,7 @@ const schemas = await sharedSchemas();
 const code = (fn) => { try { fn(); return null; } catch (e) { return e.code || e.name; } };
 window.refused = {
   range: code(() => mount(document.getElementById('b'), svg, { bright: 2 }, { schemas })),
-  unknown: code(() => mount(document.getElementById('b'), svg, { colour: 'red' }, { schemas })),
+  unknown: (() => { const heard = []; const h = mount(document.getElementById('c'), svg, { colour: 'red', bright: 0.2 }, { schemas, onError: (w) => heard.push(w.code + ' ' + w.name) }); const b = h.read('bright'); h.destroy(); return heard.join() + ' ' + b; })(),
   noSchemas: code(() => mount(document.getElementById('b'), svg, {})),
   tampered: code(() => mount(document.getElementById('b'), svg.replace('Brightness\\\\"', 'Dimmer\\\\"'), {}, { schemas })),
   empty: document.getElementById('b').children.length,
@@ -237,7 +238,7 @@ try {
     const t = await open('/mount.html');
     await t.waitForFunction(() => window.ready === true, null, { timeout: 30000 });
     const r = await t.evaluate(() => ({ refused: window.refused, inputs: window.lamp.inputs().map(i => `${i.name}:${i.type}=${JSON.stringify(i.value)}`) }));
-    want(JSON.stringify(r.refused) === JSON.stringify({ range: 'E-RANGE', unknown: 'E-REF-UNKNOWN', noSchemas: 'TypeError', tampered: 'E-PACKAGE-DIGEST', empty: 0 }), `mount checks the inputs and the asset before anything plays: ${JSON.stringify(r.refused)}`);
+    want(JSON.stringify(r.refused) === JSON.stringify({ range: 'E-RANGE', unknown: 'W-HOST-INPUT-UNKNOWN colour 0.2', noSchemas: 'TypeError', tampered: 'E-PACKAGE-DIGEST', empty: 0 }), `mount checks the inputs and the asset before anything plays: ${JSON.stringify(r.refused)}`);
     want(JSON.stringify(r.inputs) === JSON.stringify(['on:boolean=true', 'bright:number=1', 'shade:string="sky"']), `mount's inputs are the values at the start: ${r.inputs.join(', ')}`);
     const box = await t.locator('#a [id$="__switch"]').boundingBox();
     await t.mouse.click(box.x + box.width / 2, box.y + box.height / 2);

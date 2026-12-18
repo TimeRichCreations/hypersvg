@@ -1,6 +1,7 @@
 // Every slider of the showcases, packed and played in a real browser, wide and tall. Run alone (it starts a
 // browser): node engine/v2/tests/browser/f2-slider-browser.mjs [name ...]
-// Names: solar, bee-days, bee-dance, lakes, starfall, orientation, kit-slider, forecast, orbit (default: all).
+// Names: solar, bee-days, bee-dance, lakes, starfall, orientation, kit-slider, auto-slider, forecast, orbit (default:
+// all). auto-slider has no binding of its handle: the player moves it from the value.
 // For each slider, in each layout:
 // - keys: Home gives the minimum, End the maximum, an arrow one stop (aria-valuenow follows);
 // - a press on the bar at the start, the middle and the end of the travel gives the value under the pointer, and
@@ -33,6 +34,23 @@ function kitSlider() {
   return dir;
 }
 
+// A slider with no binding of its handle (tests/k1-fixture's level, its move binding taken out): the player moves the
+// handle from the value by itself (5.11). Placed in a slot drawn at twice its size.
+function autoSlider() {
+  const dir = path.join(tmp, 'auto-slider');
+  const from = path.join(repo, 'engine', 'v2', 'tests', 'k1-fixture', 'components', 'level');
+  fs.mkdirSync(path.join(dir, 'components', 'level'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'scenes', 's'), { recursive: true });
+  fs.copyFileSync(path.join(from, 'level.svg'), path.join(dir, 'components', 'level', 'level.svg'));
+  const doc = JSON.parse(fs.readFileSync(path.join(from, 'component.json'), 'utf8'));
+  doc.bindings = doc.bindings.filter(b => b.target !== 'handle');
+  fs.writeFileSync(path.join(dir, 'components', 'level', 'component.json'), JSON.stringify(doc));
+  fs.writeFileSync(path.join(dir, 'experience.json'), JSON.stringify({ format: 'hsvg/2.0', kind: 'experience', id: 'auto-slider', about: { title: 'A slider with no handle binding' }, blocks: { level: 'components/level/component.json' }, story: { start: 's', scenes: { s: 'scenes/s/scene.json' } } }));
+  fs.writeFileSync(path.join(dir, 'scenes', 's', 'scene.json'), JSON.stringify({ format: 'hsvg/2.0', kind: 'scene', id: 's', drawing: 's.svg', uses: [{ id: 'level', use: 'level', into: 'slot', with: { stops: '6', label: "'Level'" } }] }));
+  fs.writeFileSync(path.join(dir, 'scenes', 's', 's.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" data-hsvg-version="2.0" data-hsvg-kind="screen"><title>A slider</title><rect width="960" height="600" fill="#fff4d8" data-hsvg-layer="backdrop"/><g id="slot" data-hsvg-kind="part" data-hsvg-slot="slot" transform="translate(240 240) scale(2)"/></svg>');
+  return dir;
+}
+
 const show = (...p) => path.join(repo, 'examples', ...p);
 const CASES = {
   solar: { dir: show('2.0-showcase', 'solar-system') },
@@ -42,6 +60,7 @@ const CASES = {
   starfall: { dir: show('2.0-showcase', 'starfall') },
   orientation: { dir: path.join(repo, 'skill', '2.0', 'examples', 'recipes', 'orientation') },
   'kit-slider': { dir: null, make: kitSlider },
+  'auto-slider': { dir: null, make: autoSlider },
   forecast: { dir: show('2.0-live-dashboards', 'forecast-duel') },
   orbit: { dir: show('2.0-live-dashboards', 'orbit-spotter') },
 };
@@ -79,7 +98,8 @@ async function playSlider(page, tag, id, touch) {
   const key = async (k) => { await page.focus(`[id$="${id}"]`); await page.keyboard.press(k); await wait(); };
   const { min, max } = await aria();
   const sl = await page.evaluate((id) => window.hsvg.input.items().find(i => i.id === id), id);
-  const c = await page.evaluate(([addr, cid]) => { const d = window.hsvg.player.def(addr).controls[cid]; return { positions: d.positions ?? null, axis: d.axis, range: d.range }; }, [sl.addr, sl.cid]);
+  // positions may be a formula (a use's stops): read as the player reads it, truncated (5.11).
+  const c = await page.evaluate(([addr, cid]) => { const p = window.hsvg.player; const d = p.def(addr).controls[cid]; return { positions: d.positions === undefined ? null : Math.trunc(p.eval(addr, d.positions)), axis: d.axis, range: d.range }; }, [sl.addr, sl.cid]);
   const n = c.positions;
   const step = n ? (max - min) / (n - 1) : (max - min) / 10;
   const at = (f) => { if (!n) return min + f * (max - min); const s = Math.round(f * (n - 1)) / (n - 1); return +(min + s * (max - min)).toFixed(10); };

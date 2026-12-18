@@ -4,7 +4,7 @@
 import { makeDocumentChecker } from '../schema/check-document.mjs';
 import { checkDrawing } from '../schema/drawing-check.mjs';
 import { experienceResources } from './host-profile.mjs';
-import { SVG_LIMIT } from './limits.mjs';
+import { SVG_LIMIT } from './svg-limits.mjs';
 import { checkValue } from './runtime.mjs';
 
 export const CHECKERS = Object.freeze({ makeDocumentChecker, checkDrawing, checkCells });

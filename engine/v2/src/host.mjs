@@ -2,10 +2,13 @@
 // faces, never its body (decision 1): inputs it may set, triggers it may fire, output results and inputs it may read,
 // output events and records it may hear, plus pause, restart and storage. A refused call throws {code, message}.
 // - set: a declared input (content field or knob) as one change from the host; type and bounds checked, never clamped.
-// - emit: a declared trigger input, with a payload only when it declares one. Returns a promise of the step's end.
+// - emit: a declared trigger input, with a payload only when it declares one. Returns a promise that resolves when
+//   the clips the step started have ended.
 // - read: an output result or an input; body values and freeText fields are E-HOST-PRIVATE.
 // - on: declared output events and records of the experience, and entered, ended, openUrl, firstInput, hookHealth;
-//   hsvg.changed hears every change of an input, whoever made it: {name, value, by} (D45).
+//   hsvg.changed hears every change of an input, whoever made it: {name, value, by} (D45), with held: true while a
+//   person still holds the control that made it; hsvg.settled {name, value} when that person lets go.
+// - Calmer events on a page (added for 2.0 final): see calmEvents below.
 //   The callback gets a frozen {name, detail} after the step's reactions; a throwing listener goes to onError, and
 //   so does any failure in the engine's deliver phase (9.2).
 // - A state-changing call made while listeners run waits until that step is over (9.2).
@@ -82,95 +85,10 @@ export function modulePort({ lock, maxMs, maxSteps, clock } = {}) {
 // Whether p is a port modulePort made.
 export const isModulePort = (p) => MODULE_PORTS.has(p);
 
-// ---- the page port (A3.1) ----
-export const HOOK_KINDS = Object.freeze(['spot', 'surface', 'target', 'control', 'grab', 'obstacle']);
-const HOOK_NAME = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-
-// The tokens of one data-hsvg-hook value: {hooks: [{kind, name}], bad: [token]}. A bad token is ignored (E-HOOK-MARK).
-export function parseHookMark(value) {
-  const hooks = []; const bad = [];
-  const tokens = String(value ?? '').split(/\s+/).filter(Boolean);
-  if (!tokens.length) bad.push('');
-  for (const t of tokens) {
-    const parts = t.split(':');
-    if (parts.length === 2 && HOOK_KINDS.includes(parts[0]) && HOOK_NAME.test(parts[1])) hooks.push({ kind: parts[0], name: parts[1] });
-    else bad.push(t);
-  }
-  return { hooks, bad };
-}
-
-// The marks of one element: [{kind, name}], from data-hsvg-hook. The earlier marks (data-hsvg-target and the rest)
-// are converted at import (the upgrade tool's page-marks step); the reader no longer knows them.
-export function marksOf(el) {
-  const v = el.getAttribute?.('data-hsvg-hook');
-  return v != null ? parseHookMark(v).hooks : [];
-}
-
-// Finds hooks on a page. wanted: [{name, kind}], the hooks the experience declares and the host grants; no other
-// element is looked at twice or returned. Returns {name: {status, elements}}: status found (exactly one element, or
-// any number of obstacles, zero included), missing or ambiguous. A mark of another kind does not count.
-export function findHooks(root, wanted) {
-  const selector = '[data-hsvg-hook]';
-  const byName = new Map(wanted.map(w => [w.name, { kind: w.kind, elements: [] }]));
-  for (const el of root.querySelectorAll(selector)) {
-    for (const m of marksOf(el)) {
-      const w = byName.get(m.name);
-      if (w && w.kind === m.kind && !w.elements.includes(el)) w.elements.push(el);
-    }
-  }
-  const out = {};
-  for (const [name, w] of byName) {
-    const n = w.elements.length;
-    const status = w.kind === 'obstacle' ? 'found' : n === 1 ? 'found' : n === 0 ? 'missing' : 'ambiguous';
-    out[name] = { status, elements: status === 'found' ? w.elements : [] };
-  }
-  return out;
-}
-
-// The host's page port. doc: the host page's document; root (optional): the element whose marks count (default the
-// whole document). The page part gets elements only from find(); content never sees them.
-export function pagePort(doc, { root = null } = {}) {
-  if (!doc || typeof doc.querySelectorAll !== 'function') refuse('E-TYPE', 'pagePort takes the host page\'s document');
-  const scope = root || doc;
-  return Object.freeze({
-    kind: 'page-port',
-    document: doc,
-    root: scope,
-    find: (wanted) => findHooks(scope, wanted),
-  });
-}
-
-// The AI source port. sources: {name: async (request, signal) => answer}. A source gets one frozen request:
-// {seat, label, persona, facts, question, visitorText, steering, answerType, language}. The persona is creator text,
-// facts are the seat's view values, visitorText is the visitor's own words (null unless steering allows them); they
-// are separate fields, and a source must never join them into one instruction (A5.1, Separation). The signal aborts
-// when the time limit passes or the ask is cancelled. The answer is plain text, or one of answerType.options.
-const SOURCE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-export function aiPort(sources = {}) {
-  if (sources === null || typeof sources !== 'object' || Array.isArray(sources)) refuse('E-TYPE', 'aiPort takes {name: async function}');
-  const own = new Map();
-  for (const [name, fn] of Object.entries(sources)) {
-    if (!SOURCE.test(name) || name.length > 48) refuse('E-NAME-SHAPE', `${name} is not an AI source name`);
-    if (typeof fn !== 'function') refuse('E-TYPE', `the AI source ${name} is not a function`);
-    own.set(name, fn);
-  }
-  return Object.freeze({
-    kind: 'ai-port',
-    names: () => [...own.keys()],
-    has: (name) => own.has(name),
-    // Calls a source with a frozen copy of the request; a throw becomes a rejected promise.
-    call(name, request, signal) {
-      const fn = own.get(name);
-      if (!fn) return Promise.reject(Object.assign(new Error(`no AI source ${name}`), { code: 'E-REF-UNKNOWN' }));
-      const deep = (x) => { if (x && typeof x === 'object') { for (const v of Object.values(x)) deep(v); Object.freeze(x); } return x; };
-      try { return Promise.resolve(fn(deep(structuredClone(request)), signal)); } catch (e) { return Promise.reject(e); }
-    },
-  });
-}
-
 const BUILT_IN = ['entered', 'ended', 'openUrl', 'firstInput', 'hookHealth'];
-// Built-in outputs heard only as hsvg.<name> (D22): changed, every change of an input (D45).
-const PREFIXED = ['changed'];
+// Built-in outputs heard only as hsvg.<name> (D22): changed, every change of an input (D45); settled, a person let go
+// of a control and its inputs hold their last values (added for 2.0 final).
+const PREFIXED = ['changed', 'settled'];
 const PARTITION = /^[A-Za-z0-9._-]{1,128}$/;
 const refuse = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 const frozen = (x) => Object.freeze(structuredClone(x));
@@ -179,9 +97,13 @@ const own = (x, name) => { try { return structuredClone(x); } catch { return ref
 
 // onError: the host's callback; play() (player-web.mjs) and logic() pass it wrapped, so it always hears a code
 // (src/error-detail.mjs).
-export function hostApi(player, { onError = null, test = false, onRestart = null } = {}) {
+// calmEvents (added for 2.0 final): calmer events and a person's hold on a page, from the page part for dragged
+// controls (web/drag-web.mjs calmEvents, which says what it does). Without it (logic(), or a page without that part)
+// every notice is heard as it comes, with no held flag and no hsvg.settled. hostApi calls calmEvents(deliver,
+// assetEvent, player) and uses calmed(list) and stop() of what it returns.
+export function hostApi(player, { onError = null, test = false, onRestart = null, calmEvents = null } = {}) {
   const doc = player.exp.doc;
-  const inputs = doc.inputs || {};
+  const inputs = Object.assign(Object.create(null), doc.inputs); // by own name only: toString is no input
   const outputs = doc.outputs || {};
   const subs = new Map();
   const pauses = new Set();
@@ -194,7 +116,9 @@ export function hostApi(player, { onError = null, test = false, onRestart = null
   };
   const error = (e, source) => { const d = { code: e.code || null, message: e.message, source }; if (onError) onError(d); else console.error(d); };
   // Calls that change state wait while listeners run (9.2); otherwise they run now.
-  const change = (fn) => { alive(); if (delivering) { pending.push(fn); return undefined; } return fn(); };
+  // A waiting call that has a promise (emit) gives its reject as fail: a destroy before it runs rejects it with
+  // E-HOST-CLOSED, as the spec says of every waiting emit (10.6).
+  const change = (fn, fail = null) => { alive(); if (delivering) { pending.push([fn, fail]); return undefined; } return fn(); };
   const check = (r) => { if (r && r.ok === false) refuse(r.fault.code, r.fault.message); return r; };
   // A failure in the deliver phase (a listener that throws, 9.2) goes to the same error callback.
   player.onDeliveryError = (d) => { if (onError) onError(d); else console.error(d); };
@@ -210,21 +134,46 @@ export function hostApi(player, { onError = null, test = false, onRestart = null
     player.onOutcome = (address, name, payload) => { if (address === player.shellId && shellOuts.includes(name)) heard.push([player.state.outputs, name, { ...(payload ?? {}) }]); return onOutcome(address, name, payload); };
   }
 
-  player.on(({ outputs: outs, deliveries = [] }) => {
+  // Calls every listener of each [name, detail], in order, as the deliver phase of 9.2.
+  const deliver = (list) => {
     delivering = true;
     try {
-      // The page capability's hook health (A3.1) is the built-in output hookHealth: {<hook>: status}.
-      const health = deliveries.filter(d => d.kind === 'page' && d.op === 'health').map(d => ['hookHealth', d.status]);
-      // Every change of an input (D45), the host's, a control's or a setting's: hsvg.changed {name, value, by}. Free
-      // text a person typed stays private, as read keeps it.
-      const changed = deliveries.filter(d => d.kind === 'input' && inputs[d.name]?.contentType !== 'freeText').map(d => ['hsvg.changed', { name: d.name, value: d.value, by: d.source }]);
-      for (const [name, detail] of [...outs.map(({ name: n, ...rest }) => [n, rest]), ...heard.splice(0).filter(([tx]) => tx === outs).map(([, n, d]) => [n, d]), ...health, ...changed]) {
-        for (const fn of subs.get(name) || []) {
+      for (const [name, detail] of list) {
+        for (const fn of [...(subs.get(name) || [])]) {
           try { fn({ name, detail: frozen(detail) }); } catch (e) { error(e, 'listener'); }
         }
       }
     } finally { delivering = false; }
-    if (pending.length) queueMicrotask(() => { while (pending.length) { const fn = pending.shift(); try { fn(); } catch (e) { error(e, 'host'); } } });
+    if (pending.length) queueMicrotask(() => { while (pending.length) { const [fn] = pending.shift(); try { fn(); } catch (e) { error(e, 'host'); } } });
+  };
+
+  // A person's hold (settled): the page part sets player.onPersonHold, which the page's input layer calls with true when
+  // a person starts to drag a slider, dial or item and with false when they let go (drag-web.mjs says what is heard).
+  const calm = calmEvents?.(deliver, (name) => outputs[name]?.kind === 'event' || shellOuts.includes(name), player);
+
+  // ---- emit waits for the step's clips ----
+  // [{from, to: the seq numbers of the step, y, n}]: an emit's promise resolves once none of the step's clip timers is left
+  // (the clip ended, was stopped, or its block went, also by a restart). A clip without an end (it loops for ever) is
+  // not waited for. It rejects when the experience stops on a fault (with the fault's code) or the host is destroyed
+  // (E-HOST-CLOSED) first.
+  let waits = [];
+  const clipsLeft = () => {
+    const end = destroyed || player.stopped;
+    waits = waits.filter(w => (end ? w.n(Object.assign(new Error(end.message || 'the player is destroyed'), { code: end.code || 'E-HOST-CLOSED' })) : player.state.timers.some(t => t.clip !== undefined && t.marker === undefined && t.seq >= w.from && t.seq < w.to) || w.y())); // y and n give undefined: dropped
+  };
+  const restarted = () => { onRestart?.(); clipsLeft(); };
+  // A stop (9.2) runs no more steps: the waiting emits hear it at once.
+  const stop = player.stop;
+  player.stop = function (...a) { stop.apply(this, a); clipsLeft(); };
+
+  player.on(({ outputs: outs, deliveries = [] }) => {
+    // The page capability's hook health (A3.1) is the built-in output hookHealth: {<hook>: status}.
+    const health = deliveries.filter(d => d.kind === 'page' && d.op === 'health').map(d => ['hookHealth', d.status]);
+    // Every change of an input (D45), the host's, a control's or a setting's: hsvg.changed {name, value, by}. Free
+    // text a person typed stays private, as read keeps it.
+    const changed = deliveries.filter(d => d.kind === 'input' && inputs[d.name]?.contentType !== 'freeText').map(d => ['hsvg.changed', { name: d.name, value: d.value, by: d.source }]);
+    deliver((calm?.calmed ?? ((l) => l))([...outs.map(({ name: n, ...rest }) => [n, rest]), ...heard.splice(0).filter(([tx]) => tx === outs).map(([, n, d]) => [n, d]), ...health, ...changed]));
+    clipsLeft();
   });
 
   const api = {
@@ -275,22 +224,27 @@ export function hostApi(player, { onError = null, test = false, onRestart = null
       alive();
       const inp = inputs[name];
       if (inp?.kind !== 'trigger') refuse('E-REF-UNKNOWN', `${name} is not a trigger of the experience`);
-      const payload = own(given, name);
-      if (Object.keys(payload).length && !inp.payload) refuse('E-TYPE', `the trigger ${name} takes no payload`);
+      // A payload is a plain object (5.3.3); anything else is no payload a trigger without one can take.
+      const payload = own(given ?? {}, name);
+      if (!inp.payload && (payload === null || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length)) refuse('E-TYPE', `the trigger ${name} takes no payload`);
       if (inp.payload) { const bad = checkValue(inp.payload, payload); if (bad) refuse(bad[0], `${name}: ${bad[1]}`); }
-      // A promise of the trigger's step (added after 2.0.0-next.0): it resolves once the trigger's reactions have run
-      // and its listeners were called, with {name, payload, outputs} (the output events and records that step sent).
-      // It does not wait for clips or timers. A refusal still throws at the call; a call that waited (9.2) and then
-      // failed rejects it.
+      // A promise of the trigger's step (added after 2.0.0-next.0), with {name, payload, outputs} (the output events
+      // and records that step sent). It resolves once the trigger's reactions have run, its listeners were called and
+      // every clip the step started has ended (added for 2.0 final): naturally, stopped, replaced or with its block.
+      // It does not wait for a clip that loops for ever, for timers or for clips started later. A refusal still
+      // throws at the call; a call that waited (9.2) and then failed rejects it.
       let done, fail;
       const p = new Promise((y, n) => { done = y; fail = n; });
       p.catch(() => {});
       change(() => {
         try {
+          const seq = player.state.seq;
           const r = check(player.trigger(name, payload, 'host'));
-          done(frozen({ name, payload, outputs: r.outputs.filter(o => BUILT_IN.includes(o.name) || outputs[o.name]).map(({ name: n, ...d }) => ({ name: n, detail: d })) }));
+          const result = frozen({ name, payload, outputs: r.outputs.filter(o => BUILT_IN.includes(o.name) || outputs[o.name]).map(({ name: n, ...d }) => ({ name: n, detail: d })) });
+          waits.push({ from: seq, to: player.state.seq, y: () => done(result), n: fail });
+          clipsLeft();
         } catch (e) { fail(e); throw e; }
-      });
+      }, fail);
       return p;
     },
     // A picture for a picture place (10.6, D40): name is a content input of the experience whose contentType is
@@ -327,14 +281,40 @@ export function hostApi(player, { onError = null, test = false, onRestart = null
       if (!player.seats) refuse('E-NEEDS-MISSING', 'seats need the seats capability, which is not installed');
       return change(() => { const r = player.seats.host(String(seatId), String(filler)); if (!r.ok) refuse(r.error.code, r.error.message); return r; });
     },
-    restart() { return change(() => { const r = check(player.restart()); onRestart?.(); return r; }); },
-    clearStorage() { return change(() => { player.clearStorage(); const r = check(player.restart()); onRestart?.(); return r; }); },
+    // restart(inputs) (added after 2.0.0-next.2): with no inputs, a new run whose inputs keep their values. With inputs
+    // (a plain object {name: value}, checked now as set checks a value: E-TYPE, E-REF-UNKNOWN, E-RANGE; a Map, a Date
+    // or an array is E-TYPE, never read as no inputs), a new run as a new mount with these start inputs would be
+    // (story.mjs restart): logic, clips, timers and outputs start again; each named input starts at its value (over a
+    // stored knob too), every other input at its initial. The restart is one move (restart, with these inputs), so a
+    // diary recorded across it replays (9.6). No hsvg.changed is heard for the start values, as at a mount.
+    restart(given = undefined) {
+      if (given !== undefined) {
+        alive();
+        if (![Object.prototype, null].includes(Object.getPrototypeOf(Object(given ?? 0)))) refuse('E-TYPE', 'restart takes the start inputs as a plain object {name: value}');
+        given = own(given, 'restart');
+        // As a fed restart move checks them (restart-inputs.mjs, kept off the core): a trigger is no start input. As
+        // set, only player.picture names a host picture.
+        for (const name of Object.keys(given)) {
+          const inp = inputs[name];
+          if (!inp || inp.kind === 'trigger') refuse('E-REF-UNKNOWN', `${name} is not a knob or content field of the experience`);
+          const bad = inp.kind === 'content' ? checkContent(inp, given[name]) : checkValue(inp, given[name]);
+          if (bad) refuse(bad[0], `${name}: ${bad[1]}`);
+          if (inp.contentType === 'picture' && /^host:/.test(given[name])) refuse('E-TYPE', `${name}: only player.picture names a host picture`);
+        }
+      }
+      return change(() => { const r = check(player.restart(given)); restarted(); return r; });
+    },
+    clearStorage() { return change(() => { player.clearStorage(); const r = check(player.restart()); restarted(); return r; }); },
     setPartition(id) {
       alive();
       if (typeof id !== 'string' || !PARTITION.test(id)) refuse('E-RANGE', 'a partition is 1 to 128 of A-Z a-z 0-9 . _ -');
-      return change(() => { player.opts.storage = { ...(player.opts.storage || {}), partition: id }; const r = check(player.restart()); onRestart?.(); return r; });
+      return change(() => { player.opts.storage = { ...(player.opts.storage || {}), partition: id }; const r = check(player.restart()); restarted(); return r; });
     },
-    destroy() { destroyed = true; subs.clear(); pending.length = 0; },
+    destroy() {
+      destroyed = true; subs.clear(); calm?.stop();
+      for (const [, fail] of pending.splice(0)) fail?.(Object.assign(new Error('the player is destroyed'), { code: 'E-HOST-CLOSED' }));
+      clipsLeft();
+    },
   };
   if (test) api.internal = player;
   return api;

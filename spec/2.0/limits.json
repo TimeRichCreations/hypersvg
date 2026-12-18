@@ -235,6 +235,13 @@
       "checkedBy": ["engine"],
       "text": [{"file": "09-engine.md", "phrase": "| Events per transaction | {} |"}, {"file": "errors.json", "phrase": "more than {} events, "}]
     },
+    "settleRounds": {
+      "value": 1000, "unit": "rounds", "class": "safety", "section": "9.8",
+      "says": "Rounds of one change's settling, each reading every use's with again (4.5, Settling).",
+      "why": "A chain of uses whose with reads another use's output settles in up to one round per link, and each round reads every use again, so the work grows faster than the chain: a long chain listed against its order can run for tens of seconds before the transaction's formula step cap ends it. This limit stops a cycle whose rounds are too cheap to reach that cap; it does not make long chains fast.", "whyRecorded": true,
+      "checkedBy": ["engine"],
+      "text": [{"file": "09-engine.md", "phrase": "each reading every use's `with` again (4.5) | {,} |"}, {"file": "09-engine.md", "phrase": "settle in at most **{,} rounds**"}]
+    },
     "actionsPerTransaction": {
       "value": 4096, "unit": "actions", "class": "safety", "section": "9.8",
       "says": "Actions in one transaction.",
@@ -259,7 +266,7 @@
     "formulaStepsPerTransaction": {
       "value": 1000000, "unit": "steps", "class": "safety", "section": "9.8",
       "says": "Formula evaluation steps in one transaction, all formulas together.",
-      "why": "Bounds the work of one transaction so the page never hangs.", "whyRecorded": true,
+      "why": "Bounds the work of one transaction so it always ends. It is not a time limit: a long chain of uses can keep the page busy for tens of seconds before this cap ends the transaction.", "whyRecorded": true,
       "checkedBy": ["engine"],
       "text": [{"file": "09-engine.md", "phrase": "all formulas together | {,} |"}, {"file": "errors.json", "phrase": "actions, {,} evaluation steps"}]
     },
@@ -596,6 +603,13 @@
       "value": 32, "unit": "styles", "class": "capacity", "section": "7.7",
       "says": "Text styles of one theme.",
       "why": "A brand needs a few named styles; more becomes hand styling.", "whyRecorded": false,
+      "checkedBy": ["schema"],
+      "text": []
+    },
+    "colorFontPaletteRoles": {
+      "value": 16, "unit": "roles", "class": "capacity", "section": "7.7",
+      "says": "Colour roles one text style maps onto its colour font's palette.",
+      "why": "A colour font's palette is short; the theme's roles tint its first entries.", "whyRecorded": false,
       "checkedBy": ["schema"],
       "text": []
     },

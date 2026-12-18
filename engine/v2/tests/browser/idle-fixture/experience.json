@@ -1,0 +1,8 @@
+{
+  "format": "hsvg/2.0",
+  "kind": "experience",
+  "id": "idler",
+  "language": "en",
+  "about": {"title": "Idler", "description": "A mascot that idles for the idle loop tests: its body bobs and leans, its head breathes, its eye fades."},
+  "story": {"start": "idler", "scenes": {"idler": "idler.json"}, "endless": true}
+}

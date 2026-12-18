@@ -47,7 +47,10 @@ export function controlName(c, option, on, tpl, drawnLabel) {
   if (!on && c.disabledLabel) return tpl(c.disabledLabel);
   return (option !== undefined ? tpl(c.options[option].label) : tpl(c.label)) || drawnLabel || undefined;
 }
-export function attachInput(player, state, container, win) {
+// part: the page part for dragged controls (drag-web.mjs: screen, holds), when the page has it (added for 2.0 final).
+// pointerOnly (added after 2.0.0-next.2, controls-web.mjs): the controls take no tab stop (no tabindex at all), for a
+// host that wraps the art in its own control; the pointer works as before.
+export function attachInput(player, state, container, win, part = null, pointerOnly = false) {
   const doc = win.document;
   // Every listener goes on one cleanup list, so destroy() leaves nothing behind (10.6).
   const cleanups = [];
@@ -76,6 +79,9 @@ export function attachInput(player, state, container, win) {
   const byEl = new Map();    // target element -> item
   let drag = null;           // {item, base, start, keyboard, dropIndex}
   let slide = null;          // {item, geo, grab, pointerId}: a slider the pointer holds
+  // A person's hold of a slider, dial or item ('slide', 'drag', 'key'), told to the host API: held changes, then
+  // hsvg.settled (drag-web.mjs holds).
+  const personHold = part?.holds(player, win) || (() => {});
   const bands = new Map();   // band element -> its slider item: the path each slider's handle sweeps (5.11)
   const pressed = new Set(); // elements held down
   const heldKeys = new Map(); // key code -> the held press control its shortcut holds
@@ -231,7 +237,7 @@ export function attachInput(player, state, container, win) {
     for (const [el, had] of modalSet) if (!Object.keys(had).length) modalSet.delete(el);
   }
   const tpl = (addr, t) => { try { return t ? String(player.template(addr, t)) : ''; } catch { return ''; } };
-  const set = (el, k, v) => { if (v === null || v === undefined) el.removeAttribute(k); else if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v)); };
+  const set = (el, k, v) => { if (pointerOnly && k === 'tabindex') v = null; if (v === null || v === undefined) el.removeAttribute(k); else if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v)); };
   // How the person's focus came: by a key (the ring and the `focus` look show) or by a pointer press (they do not).
   let keyed = true;
   const modality = (k) => { if (k === keyed || state.destroyed) return; keyed = k; set(container, 'data-player-keys', k ? '' : null); if (state.drawing && !state.stopped) looks(); };
@@ -276,7 +282,7 @@ export function attachInput(player, state, container, win) {
     byEl.clear();
     for (const it of items) byEl.set(it.el, it);
     // A drag in progress ends when its item is removed (a restart or a new scene): cancelled, with no event (5.11).
-    if (drag && (!drag.item.el.isConnected || !byEl.has(drag.item.el))) drag = null;
+    if (drag && (!drag.item.el.isConnected || !byEl.has(drag.item.el))) { drag = null; personHold('drag', false); }
     const groups = new Map(); // option control -> its live options, for the roving tab stop
     for (const it of items) {
       const { el, c, addr } = it;
@@ -453,7 +459,11 @@ export function attachInput(player, state, container, win) {
     try { report(player.activate(it.addr, it.cid, arg)); } finally { state.trustedActivation = false; }
     after();
   };
-  const toParent = (el, x, y) => { const m = el.parentNode.getScreenCTM(); return m ? new win.DOMPoint(x, y).matrixTransform(m.inverse()) : { x, y }; };
+  // A part's parent's screen matrix (its units to client px), checked against the page by the dragged-controls page
+  // part when the page has it (drag-web.mjs screen).
+  const screenOf = (p) => (part ? part.screen(p) : p?.getScreenCTM?.());
+  // A client point in the parent's units of el.
+  const toParent = (el, x, y) => { const m = screenOf(el.parentNode); return m ? new win.DOMPoint(x, y).matrixTransform(m.inverse()) : { x, y }; };
 
   // ---------- drag ----------
   // The drops shown now: a hidden drop is no place to land and no keyboard stop (5.11).
@@ -464,6 +474,7 @@ export function attachInput(player, state, container, win) {
   function pickUp(it, keyboard, x = 0, y = 0) {
     drag = { item: it, base: it.el.getAttribute('transform') || '', start: keyboard ? null : toParent(it.el, x, y), keyboard, dropIndex: -1 };
     const unsnapped = it.c.snap === true && unsnap(it);
+    personHold('drag', true);
     report(player.hold(it.addr, it.cid, true)); after();
     if (unsnapped && drag?.item === it) moveTo(0, 0); // picked up where it rested
     looks();
@@ -476,6 +487,7 @@ export function attachInput(player, state, container, win) {
     report(player.hold(it.addr, it.cid, false));
     if (drop !== null && it.c.snap === true) snapDrop(it, drop);
     else if (drop !== null) activate(it, drop, true); else after();
+    personHold('drag', false);
     looks();
   }
   // Snap (5.11): an accepted drop of a drag with `snap: true` rests on its drop (block.snaps, painted by
@@ -537,11 +549,17 @@ export function attachInput(player, state, container, win) {
   // drawn angle, the representation nearest its value's angle).
   const deg = (y, x) => Math.atan2(y, x) * 180 / Math.PI;
   const wrap = (a) => ((a % 360) + 540) % 360 - 180;
+  // Under the host mirror (state.face, facing-web.mjs) a dial drawn turning one way turns the other way on screen. A
+  // part the author mirrors is left as it was.
+  const hand = () => (state.face ? -1 : 1);
   function turnGeo(it) {
     const [px, py] = (it.node.attrs['data-hsvg-pivot'] || '0 0').split(/[\s,]+/).map(Number);
-    const em = it.el.getScreenCTM?.(); const pm = it.el.parentNode?.getScreenCTM?.();
+    let em = it.el.getScreenCTM?.(); let pm = it.el.parentNode?.getScreenCTM?.();
     let box; try { box = it.el.getBBox(); } catch { return null; }
     if (!em || !pm) return null;
+    const rel = pm.inverse().multiply(em);
+    // The parent's matrix checked against the page (screenOf), and the part's with it.
+    pm = screenOf(it.el.parentNode); em = pm.multiply(rel);
     const base = matrixOf(it.node.base?.transform) || new win.DOMMatrix();
     const P = new win.DOMPoint(px, py).matrixTransform(base);
     const C = new win.DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(base);
@@ -549,12 +567,12 @@ export function attachInput(player, state, container, win) {
     const scale = Math.hypot(pm.a, pm.b) || 1;
     const R = Math.max(R0, 22 / scale);
     const [dx, dy] = Math.hypot(C.x - P.x, C.y - P.y) > 0.1 * R0 ? [C.x - P.x, C.y - P.y] : [0, -1];
-    const rel = base.inverse().multiply(pm.inverse().multiply(em));
+    const turned = base.inverse().multiply(rel);
     const [a, b] = it.c.range || [0, 1];
     const d = player.controlValueDecl(it.addr, it.cid);
     const v = player.controlValue(it.addr, it.cid);
     const want = d && typeof v === 'number' ? a + (v - d.minimum) / (d.maximum - d.minimum || 1) * (b - a) : 0;
-    return { P, R, scale, c: new win.DOMPoint(px, py).matrixTransform(em), dir: deg(pm.b * dx + pm.d * dy, pm.a * dx + pm.c * dy), turn: want + wrap(deg(rel.b, rel.a) - want) };
+    return { P, R, scale, c: new win.DOMPoint(px, py).matrixTransform(em), dir: deg(pm.b * dx + pm.d * dy, pm.a * dx + pm.c * dy), turn: want + wrap(deg(turned.b, turned.a) - want) };
   }
   // The turn under a pointer that has moved (CSS px): the turn at the press plus how far the pointer has gone round the
   // pivot since, unwrapped (the small changes added up, so crossing 180° or a travel's gap never jumps), clamped to
@@ -563,7 +581,7 @@ export function attachInput(player, state, container, win) {
     const t = slide.turn;
     if (Math.hypot(x - t.c.x, y - t.c.y) < 8) return;
     const a = deg(y - t.c.y, x - t.c.x);
-    if (t.last !== undefined) t.sum += wrap(a - t.last);
+    if (t.last !== undefined) t.sum += hand() * wrap(a - t.last);
     t.last = a;
     const [from, to] = it.c.range || [0, 1];
     const turn = Math.max(Math.min(from, to), Math.min(Math.max(from, to), t.turn + t.sum));
@@ -580,7 +598,7 @@ export function attachInput(player, state, container, win) {
     if (Math.hypot(ev.clientX - t.c.x, ev.clientY - t.c.y) < 0.4 * t.R * t.scale) return;
     const [from, to] = it.c.range || [0, 1];
     const lo = Math.min(from, to); const hi = Math.max(from, to);
-    const a0 = wrap(deg(ev.clientY - t.c.y, ev.clientX - t.c.x) - t.dir);
+    const a0 = hand() * wrap(deg(ev.clientY - t.c.y, ev.clientX - t.c.x) - t.dir);
     const a = [a0, a0 - 360, a0 + 360].find(x => x >= lo - 1e-9 && x <= hi + 1e-9);
     if (a === undefined) return;
     const v = player.sliderValueAt(it.addr, it.cid, (a - from) / (to - from || 1));
@@ -657,6 +675,7 @@ export function attachInput(player, state, container, win) {
     const it = held();
     if (it) { state.drawing?.hold?.(it.node, null); state.repaint?.(); }
     if (slide?.item.c.held) { report(player.hold(slide.item.addr, slide.item.cid, false)); after(); }
+    personHold('slide', false);
     slide = null;
   }
   function slideBy(it, dir, end, page) {
@@ -705,6 +724,7 @@ export function attachInput(player, state, container, win) {
     if (turning && g0) {
       // An angle slider: a press anywhere on its disc grabs the part where it is (no jump) and takes focus.
       slide = { item: it, geo: null, turn: { ...g0, sum: 0, last: undefined, at: performance.now(), down: { x: ev.clientX, y: ev.clientY } }, pointerId: ev.pointerId };
+      personHold('slide', true);
       ev.target.setPointerCapture?.(ev.pointerId);
       if (doc.activeElement !== it.el) it.el.focus({ preventScroll: true });
       state.drawing?.hold?.(it.node, { addr: it.addr, axis: 'angle', at: g0.turn });
@@ -716,6 +736,7 @@ export function attachInput(player, state, container, win) {
       // the pointer while held.
       const p = toParent(it.el, ev.clientX, ev.clientY);
       slide = { item: it, geo: g0, grab: onTarget ? at(p, it.c.axis) - at(g0.now, it.c.axis) : 0, pointerId: ev.pointerId };
+      personHold('slide', true);
       ev.target.setPointerCapture?.(ev.pointerId);
       if (doc.activeElement !== it.el) it.el.focus({ preventScroll: true });
       follow(it, ev.clientX, ev.clientY, !onTarget);
@@ -815,11 +836,15 @@ export function attachInput(player, state, container, win) {
       if (k === 'choice' && /^(Arrow|Home$|End$)/.test(code)) {
         const peers = items.filter(x => x.addr === it.addr && x.cid === it.cid && live(x));
         const i = peers.indexOf(it);
-        const j = code === 'Home' ? 0 : code === 'End' ? peers.length - 1 : (i + (code === 'ArrowLeft' || code === 'ArrowUp' ? -1 : 1) + peers.length) % peers.length;
+        // Under the host mirror (state.face, facing-web.mjs) the options run right to left: ArrowRight goes back.
+        const j = code === 'Home' ? 0 : code === 'End' ? peers.length - 1 : (i + (code === 'ArrowUp' || code === (state.face ? 'ArrowRight' : 'ArrowLeft') ? -1 : 1) + peers.length) % peers.length;
         peers[j]?.el.focus({ preventScroll: true }); looks(); ev.preventDefault(); return;
       }
       if ((k === 'slider' || k === 'dial') && /^(Arrow|Home$|End$|Page)/.test(code)) {
-        const dir = code === 'ArrowLeft' || code === 'ArrowDown' || code === 'Home' || code === 'PageDown' ? -1 : 1;
+        // Left and Right on a slider follow its handle on screen (drag-web.mjs keyStep: its travel already shows a
+        // mirror, so nothing here flips it again); without a known travel, and on a dial, Left and Down mean less.
+        const dir = (k === 'slider' && part?.key(code, it)) || (code === 'ArrowLeft' || code === 'ArrowDown' || code === 'Home' || code === 'PageDown' ? -1 : 1);
+        personHold('key', true);
         pressed.add(it.el); slideBy(it, dir, code === 'Home' || code === 'End', /^Page/.test(code)); looks(); ev.preventDefault(); return;
       }
     }
@@ -861,7 +886,7 @@ export function attachInput(player, state, container, win) {
 
   // Removes every listener and the style, and gives the keys back when this player holds them (10.6).
   const destroy = () => {
-    lateTap(false);
+    lateTap(false); personHold();
     for (const c of cleanups.splice(0)) { try { c(); } catch { /* gone */ } }
     const live = mountedIn.get(doc) || [];
     const i = live.indexOf(container); if (i >= 0) live.splice(i, 1);

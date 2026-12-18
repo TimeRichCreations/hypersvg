@@ -85,7 +85,15 @@ npx @hypersvg/core pack lamp out         # or one Experience: out/lamp.html
 
 **The HyperSVG.** `out/lamp.svg` is the drawing with its marks, and the JSON inside `<metadata>` as data, never as
 script. It shows the rest pose in an `<img>`, a design tool, a README or a browser tab. `npx @hypersvg/core unpack
-out/lamp.svg lamp` gives the folder back. You author in separate files and ship one file.
+out/lamp.svg lamp` gives the folder back. You author in separate files and ship one file. Another tool may add its own
+items to that `<metadata>`, such as a content-credentials stamp; the player still finds the record. Stamp the file
+before a host stores its integrity value: the value covers every byte, so a stamp added after it fails
+(`E-ASSET-INTEGRITY`). `unpack` leaves the stamp out, and `pack --asset` writes the record alone. An asset that uses
+something newer than `2.0.0-next.2` (`remap`, or a rule of kind `interlock`) names the lowest player it needs in its
+record (`minPlayer`), and `pack --asset` prints it. You never write it yourself. A player too old for it refuses the
+file with `E-ASSET`: from this player on, the refusal names both versions and shows the still picture; a player of
+`2.0.0-next.2` or before shows the still picture only for a file that matched its `integrity` value. Both are added
+after `2.0.0-next.2`.
 
 **Place it in a page.** Load the shared player once, then place any number of assets:
 
@@ -98,6 +106,25 @@ Each attribute sets the knob of the same name; changing an attribute sets it aga
 knob's name, type and bounds, so any page or tool can build its own panel. The element sends each output as a page
 event named `hsvg:<output>` (here `hsvg:switched`). A host places an asset itself with `mount(element, assetSvg,
 inputs, {schemas})` from `@hypersvg/core/asset`, and hears its outputs with `on`. The player checks the asset before it plays, and refuses anything an asset cannot hold.
+
+Attribute names do not care about case, so a knob named `roofOpen` is set by `roof-open` (or `roofopen`).
+
+**More on the element** (added after `2.0.0-next.2`). A box with no height takes the drawing's proportions.
+`loading="lazy"` waits until the element comes near the screen. `controls="pointer-only"` keeps the drawn controls out
+of the Tab order, for a page that wraps the art in its own button or link. A start input the asset does not declare is
+skipped: `mount` and `mountAsync` warn `W-HOST-INPUT-UNKNOWN`. `element.emit('flash')` sends a trigger; it resolves when
+the step's clips have ended, and rejects with the fault's code if the player stops on a fault first. `mount` and
+`mountAsync` send the same `hsvg:` events on their element. `facing="left"` draws the art mirrored, with its text still
+readable. The host's `restart({lit: true})` starts again with new start inputs. A page shows many copies of one file,
+and the file is checked once. `stillOf(svgText, {inputs})` from `@hypersvg/core/asset` draws the first paint at those
+values as a plain SVG, with no page; `describe(svgText)` lists the asset's name, size, inputs, outputs and colour roles.
+See [browser embedding](docs/browser-embedding.md).
+
+**Pass the file's text.** A host that already holds the HyperSVG, from a database or an upload, needs no address.
+`mount(element, svgText, inputs, {schemas})` takes the text. `mountAsync(element, asset, inputs, options)` from
+`@hypersvg/core/asset-lean` takes the text, a `Uint8Array` or an `ArrayBuffer`, and returns a promise of the same host
+API. The element reads `src` with the browser's `fetch`, so a `blob:` address from `URL.createObjectURL` is read the
+same way as a file's address.
 
 Serve the page over HTTP. The relative module URL above works from a project with the package installed; bare package imports need a bundler or import map. Direct `mount` requires schemas; see [browser embedding](docs/browser-embedding.md).
 
@@ -122,6 +149,10 @@ are plain words with `{{ formula }}` inside: `"text": "Turn {{ lit ? 'off' : 'on
   `minBy(list, number)`, `sort(list, key)` or `sort(list, key, true)` for high to low, and `fold(list, start, step)`
   with `acc`, the result so far.
 - Chance, the same for the same seed: `pick(list, seed)`, `shuffle(list, seed)`, `random(min, max, seed)`.
+- Mapping: `remap(x, inMin, inMax, outMin, outMax)` puts `x` at the same place from `outMin` to `outMax` as it has
+  from `inMin` to `inMax`, held inside the out range: `remap(level, 10, 100, 0, 200)`. When `inMin` equals `inMax`,
+  `x` below it gives `outMin` and any other `x` gives `outMax`. Added after `2.0.0-next.2`; a HyperSVG that calls it
+  needs a newer player (section 1).
 - `active('state')`: true while a machine of the block is in that state (section 6.4).
 - Display: `numberText(n, decimals)`, `formatNumber(n, decimals, grouping)` and `plural(count, 'wordId')`. `plural`
   needs a words file with the word's plural forms (at least `wordId.other`); without one, write
@@ -159,7 +190,9 @@ What the marks mean in detail:
 - **Motion.** Channels with ranges `min..max`, split by `;`: `move-x`, `move-y`, `rotate`, `lean` (degrees), `scale`,
   `scale-x`, `scale-y`, `line` (line thickness), `opacity`, `draw`, `wipe` (0 to 1). `rotate *` turns without end. A
   part moves only on the channels it lists, within their ranges. Mirroring needs no range: bind `scale` on `axis` `x`
-  to `-1` or `1`.
+  to `-1` or `1`. Keep a range inside the stage: `check --review` warns when it can carry a part past the edge of the
+  viewBox or of a clip (`W-MOTION-BOUNDS`), and when a moving part holds a blur or a drop shadow, which phones redraw
+  on every frame (`W-BLUR-MOVING`).
 - **Variants.** Put `data-hsvg-variant` on each direct child `<g>` of a part. All but one carry `display="none"`.
 - **Roles that act.** `decoration`: ornament; screen readers skip it and it holds no control or text. `icon`: an icon
   place (a nested `<svg>`), or a `<symbol id="clock" data-hsvg-role="icon">` in an icon set. On an unpainted `<rect>`,
@@ -171,6 +204,14 @@ What the marks mean in detail:
   may give way when the picture is simplified.
 - **Places.** A slot is an empty group. Inside a part, a slot is an attach point for `player.attach`. A fit box may
   be painted.
+- **Slot names** are ids: lower case words joined by dashes, at most 48 characters, unique in the drawing
+  (`data-hsvg-slot="lead-spot"`). `leadSpot` is `E-MARK-VALUE`. A use's `into` and `player.attach` name the slot.
+  Values, inputs, outputs and events are the other kind of name: camelCase, no dashes (`leadName`).
+- **No stylesheet.** A drawing has no `<style>` element: the checker and the player refuse it (`E-SVG-UNSAFE`). Paint
+  with presentation attributes (`fill="#d84315"`) or a `style` attribute of plain declarations
+  (`style="fill:#d84315;stroke-width:2"`). A `style` attribute holds no `@import`, no comment, no `url()` but a local
+  `url(#id)`, no positioning property (`position`, `z-index`, `top` and the rest) and no custom property (`--name`).
+  `class` is allowed, but no stylesheet reads it.
 - **Add-on values never go in a drawing.** The drawing names the part; the JSON says the rest (section 6.7). Tool
   records go in `<metadata>`.
 
@@ -190,15 +231,31 @@ named by the words drawn in it, else give it a `label`.
 | `dial` | `"wind": {"kind": "dial", "target": "vane", "value": "wind", "range": [-45, 45], "label": "Wind", "valueText": "{{ wind }} degrees"}` |
 | `drag` | `"parcel": {"kind": "drag", "target": "parcel", "drops": ["basket", "bin"], "accept": "event.drop === 'basket'", "event": "loaded", "missEvent": "missed", "label": "Parcel"}` |
 
-A slider's handle and a dial's part show the value only when you bind them. A `move` binding moves the handle by its
-number in drawing units, and `rotate` turns by degrees: neither reads `range`. Here `speed` runs 0 to 200 over a
-`range` of `[0, 200]`, and `wind` runs -45 to 45 over `[-45, 45]`, so the value is the distance:
-`{"target": "handle", "move": "speed", "axis": "x"}`, `{"target": "vane", "rotate": "wind"}`. For other bounds, map
-them onto the range with `start + (v - min) / (max - min) * span`: for `level` from 10 to 100 over `[0, 200]`, bind
-`"move": "(level - 10) / 90 * 200"`. Draw the handle at the start of its travel; `W-CONTROL-STILL` gives the formula
-with your numbers. Without `positions`, a drag gives round values: whole numbers for 0 to 200, tenths for 10 to 100.
-A choice's `label` names the group; each option is named by its own `label`, else by the words drawn in it. A drag
-reads `accept` at the drop; a refused or missed drop goes home and sends `missEvent`.
+A slider's handle and a dial's part move by themselves (added after `2.0.0-next.2`). The player places the handle on its
+`range` from the value: the value's minimum at the start, its maximum at the end. It turns a dial's part the same way,
+in degrees. Draw the handle at the start of its travel and write no binding for it, as the charger's speed slider does
+(`docs/guide/examples/charger/`). If a binding of yours writes that
+channel (a `move` on the slider's `axis`, a dial's `rotate`), or a clip of yours moves a slider's handle on its `axis`,
+yours wins and the player writes nothing. A clip may never turn a dial's part (`E-WRITER`). Then your binding maps the
+value itself, since `move` moves by its number in drawing units and `rotate` turns by degrees: for `level` from 10 to
+100 over `[0, 200]`, `"move": "(level - 10) / 90 * 200"`. Such a writer that does not read the value is
+`W-CONTROL-STILL`. The harbour binds its handle and vane anyway; there the value is the distance: `{"target": "handle",
+"move": "speed", "axis": "x"}`, `{"target": "vane", "rotate": "wind"}`. Without `positions`, a drag gives round values:
+whole numbers for 0 to 200, tenths for 10 to 100.
+
+Keys: Up and Down raise and lower the value, whichever way the slider is drawn. On a slider that lies across the
+screen, Left and Right move the handle left and right, so on one drawn backwards (`range` `[200, 0]`) Right lowers the
+value. On an upright slider (`"axis": "y"`) and on a dial, Right raises the value as Up does, and Left lowers it as
+Down does. Home and End go to the minimum and the maximum.
+
+**A slider that a page listens to.** When a slider or dial writes a knob, the page hears `hsvg.changed` (the element's
+`hsvg:changed`) when the value changes, at most once a frame for each knob. While the person still drags, or presses keys on it, its
+detail has `held: true`. When they let go, or a moment after their last key press on it, the page hears `hsvg.settled`
+(`hsvg:settled`) once, with the last value: do heavy work there. Give the slider `positions`, or the knob a `step`
+(`"step": 10`), so a sweep gives only a few values. The charger's speed slider (`docs/guide/examples/charger/`) has
+`"positions": 4`: a page hears at most 4 values, 1 to 4. The held flag and `hsvg.settled` are added after
+`2.0.0-next.2`. A choice's `label` names the group; each option is named by its own `label`, else by the words drawn in
+it. A drag reads `accept` at the drop; a refused or missed drop goes home and sends `missEvent`.
 
 **Actions.**
 
@@ -266,7 +323,14 @@ the channel with its axis: `channel` `scale` with `axis` `y` is `scale-y`, so th
 `"flutter": {"durationMs": 600, "tracks": [{"target": "flag", "channel": "scale", "axis": "y", "keys": [[0, 1], [300, 0.8], [600, 1]]}]}`.
 When a clip run ends, its block hears `ended:<clip>`, once; `event.interrupted` is true when a `stop` or a new play
 cut it short. This says "done" only after a full run:
-`"ended:wave": [{"guard": "!event.interrupted", "actions": [{"emit": "waved"}]}]`.
+`"ended:wave": [{"guard": "!event.interrupted", "actions": [{"emit": "waved"}]}]`. A looping clip that starts when
+its block starts should begin at the drawn pose, or the part jumps (`W-IDLE-JUMP`, with `check --review`).
+
+A plain idle loop is played by the browser itself (added after `2.0.0-next.2`), so an idling piece costs the page
+almost nothing. A clip is a plain idle loop when it loops (`"loop": true`, or 2 or more), has no `markers`, and every
+track moves, turns, scales or fades a part with number keys: no formula, and no scale below 0. On one part, the
+tracks that move it share their key times and easings, and so do the tracks that fade it. Any other clip plays as
+before, and so does a loop under reduced motion, or one stopped with `keep` or replaced. It looks the same either way.
 
 **Values, inputs and outputs.** A value has a `type` (`number`, `boolean`, `string`, `array`, `object`) and lives as
 long as its owner; `"lifetime": "saved"` keeps it for next time. Inputs are what a parent or a host may change:
@@ -274,8 +338,8 @@ long as its owner; `"lifetime": "saved"` keeps it for next time. Inputs are what
 (a value others read), `event` or `record`.
 
 ```json
-"best": {"type": "number", "initial": 0, "minimum": 0, "maximum": 99, "lifetime": "saved"}
-"pace": {"kind": "knob", "type": "number", "initial": 2, "minimum": 1, "maximum": 5}
+"best": {"type": "number", "initial": 0, "minimum": 0, "maximum": 99, "lifetime": "saved"},
+"pace": {"kind": "knob", "type": "number", "initial": 2, "minimum": 1, "maximum": 5},
 "inputs": {"name": {"kind": "content", "type": "string", "maxLength": 12, "initial": "Crate"}, "shake": {"kind": "trigger"}},
 "score": {"kind": "result", "type": "number", "minimum": 0, "maximum": 99, "value": "score"},
 "done": {"kind": "event"},
@@ -296,6 +360,31 @@ timers, use a machine (section 6.4); each of its event transitions has an `id`.
 Put `values` in a scene for state that only that scene uses. Put it in `experience.json` for state that every scene
 shares; an experience's outputs read only these. Every number states its `minimum` and `maximum`. A `set` writes a
 value, never an input (`E-WRITE-INPUT`); a control may write a knob directly with `"value"`.
+
+**Computed values** (`docs/guide/examples/charger/`). When the same formula is needed in more than one place, name it
+once in `computed`, beside `values`. A computed value is read like a value and never written. The checker works out
+its type and range. Here the charge time follows the `speed` knob:
+
+```json
+"computed": {"chargeMs": "round(4000 / speed)"},
+"bindings": [
+  {"target": "time-words", "text": "Full in {{ numberText(chargeMs / 1000, 1) }} s"}
+]
+```
+
+A machine's timer reads it too: `"delayMs": "chargeMs"`. The engine keeps the result and works it out again only when
+a name it reads changes. A host that sets `speed` changes the words at once. The timer reads `chargeMs` only when
+`charging` starts, so a charge that is running keeps its time; the next charge uses the new one. A computed value may
+read values, inputs, other computed values and `active('<state>')`. It may not read itself, directly or through
+others (`E-CYCLE`). A computed value that reads a name that changes with no write (`now`, `elapsed`, `uses`,
+`spoken`, `chapter`, `event`) is not kept: it is worked out again at every read. So keep `elapsed` out of computed
+values where you can, and read the clock in a binding. When one long formula is written in three or more bindings of
+a block, the checker gives the hint `H-FORMULA-REPEATED`: name it here.
+
+Bindings keep their results the same way (added after `2.0.0-next.2`): a binding is worked out again only when a name
+it reads changes, so a change to one value costs only the bindings that read it. A kept result costs no formula steps,
+so many quiet bindings no longer use up the bindings' step budget. A binding that reads the clock (`elapsed`, `now`)
+or a parent's uses is worked out at every paint, as before.
 
 ## 5. Level 2: an experience
 
@@ -354,6 +443,12 @@ The experience names the sizes: `"axes": [{"axis": "shape", "select": "space", "
   "accent-2": "#168e91", "muted": "#8d6e63", "success": "#2e7d32", "warning": "#8a5a00", "danger": "#b3261e"}}},
 ```
 
+A host may pass its own colours for these roles (browser embedding). The player checks a host's colour only where its
+role paints text or the focus ring, or where a `contrast` rule of yours names it. A role that fails is dropped alone,
+with one `W-HOST-COLOR-CONTRAST`, and keeps the theme's colour; the host's other colours stay. Put `accent` and
+`accent-2` on parts that show at rest, so the host's colour is seen: the hint `H-COLOR-ROLE-FAINT` says when they
+paint almost nothing.
+
 **6.3 Repeated uses.** A use with `items` repeats once per item into the child slots of a repeat group. `key` names
 the item:
 
@@ -371,10 +466,61 @@ may run `actions`. A blinking buoy light, and a ferry that sails on `load` and c
   {"id": "ferry", "initial": "docked", "states": {
   "docked": {"on": {"load": [{"id": "sail", "target": "sailing"}]}},
   "sailing": {"after": [{"delayMs": 2000, "target": "docked", "actions": [{"set": "note", "to": "'Back in port'"}]}]}}}],
-{"target": "buoy-light", "variant": "active('on') ? 'on' : 'off'"},
+"bindings": [
+  {"target": "buoy-light", "variant": "active('on') ? 'on' : 'off'"}
+]
 ```
 
-A timer whose `target` is its own state repeats. A state may also have `entry` and `exit` actions.
+A timer whose `target` leads back to its own state repeats: the state itself, a state inside it, or a state around
+it whose `initial` leads back. Timers may also chase each other round a loop. Give one round 50 ms or more: when it
+can take less (a formula counts at its lowest), the checker warns `W-TIMER-FAST`. A `delayMs` is 1 to 3,600,000: a
+formula outside that faults `E-RANGE` when its state is entered, also when a transition enters it on the way down to
+a state inside it. A state may also have `entry` and
+`exit` actions. The machines in the list run side by side. Give their states different names, and names other than
+the machines' ids: `active()` cannot tell two machines' states of one name apart, nor a state from a machine of that
+name (`W-ACTIVE-AMBIGUOUS`).
+
+**States that must never meet** (added after `2.0.0-next.2`). A guard such as `!active('moving')` keeps two states
+apart on one transition only. When another path of events and timers still reaches both, the checker gives the hint
+`H-INTERLOCK-PATH` and names the path. For a proof, add a rule of kind `interlock` to the block's `rules`, with two
+or more `states`, no two of which may be active together. Besides its `id`, such a rule holds `"kind": "interlock",
+"states": ["open", "moving"]`. The checker tries every event and timer, and a path that
+breaks the rule is `E-RULE`; a rule with `"strength": "should"` gives the hint `H-INTERLOCK-PATH` instead. The proof
+follows `active()` guards, and values that hold still while the block takes an event: inputs, data props, knobs,
+the event's payload, body values that no action writes and no add-on may write, and computed values made only of
+those, never through `plural()` or `formatNumber()` (a component's inputs only when the component writes nothing or its uses pass a fixed value or the parent's body
+values, since a use fills them again after a write, and never through a repeated use's `item` or `index`; a kit's input fed `from` an experience value only while that value
+is not written). A player call anywhere counts in every block, since a new list row's entry actions run inside the
+event that added it: a dialog's open flag that any `open` or `close` changes, a knob that any `player.setting` sets,
+and every session and saved value while any block calls `player.resetSaved`. Within one event,
+guards on the same such value agree, so `progress >= goal` on one machine and `progress < goal` on the other never
+both pass. A value that an action of the block writes may pass at any step, so a rule kept only by such a flag is not
+proven. Guard with `active()` of the other state instead, or drive both guards from a value that holds still. When the machines can reach more than 20,000
+combinations of states, the checker stops, and a `must` rule is `E-RULE` (not proven).
+
+**Nested states** (`docs/guide/examples/charger/`). A state may hold its own `states`, with an `initial`. The charger
+is `off` or `on`, and while `on` it is `ready`, `charging` or `full`:
+
+```json
+"machines": [{"id": "power", "initial": "off", "states": {
+  "off": {"on": {"plugChanged": [{"id": "plug-in", "guard": "plugged", "target": "on"}]}},
+  "on": {"initial": "ready",
+    "on": {"plugChanged": [{"id": "unplug", "guard": "!plugged", "target": "off"}]},
+    "states": {
+      "ready": {"on": {"charge": [{"id": "begin", "target": "charging"}]}},
+      "charging": {"after": [{"delayMs": "chargeMs", "target": "full", "actions": [{"emit": "charged"}]}]},
+      "full": {"on": {"charge": [{"id": "again", "target": "charging"}]}}
+    }}}}]
+```
+
+- Entering `on` enters its `initial` child, `ready`.
+- An event is looked up in the active state first, then in each state around it. So the one `unplug` transition on
+  `on` works from `ready`, `charging` and `full`.
+- Leaving a state runs the `exit` lists from the inside out and cancels the timers of every state it leaves: unplug
+  while `charging`, and `charged` is never sent.
+- The Charge button works in `ready` and in `full` (`"enabled": "active('ready') || active('full')"`), so `again`
+  starts a new charge from `full`. A transition whose event only a disabled control sends never runs.
+- `active('on')` is true in any state inside `on`. State ids are unique in a machine, so a `target` is a plain id.
 
 **6.5 `entry`.** A scene's `entry` actions run each time the scene starts:
 
@@ -406,6 +552,17 @@ events are `<add-on>:<event>:<subject>`.
 come in their own release: without it the checker says `W-ADDON-ABSENT` and the packer waits. `EXTENDING.md` shows
 how to write your own.
 
+Two add-on pieces added after `2.0.0-next.2`, for Experiences (a HyperSVG may need only the `effects` and
+`physics` add-ons):
+
+- A `widgets` form item with `"low": "priceMin", "high": "priceMax"` and a `label` is one slider with two handles
+  over two number inputs with the same `minimum`, `maximum` and `step`; `low` starts at or below `high`, and neither
+  input is in another item of the form (`E-WIDGET-RANGE`). The handles never cross.
+- A `rich-text` style may name a colour font: `colorFont` names a font resource, and `palette` lists up to 16 colour
+  roles for the font's first palette entries (`"palette": ["accent", "ink"]`). The checker reads every font file: it
+  must be WOFF2, and a colour font needs a COLR table of version 1 and a CPAL palette (`E-RESOURCE`). Where the
+  browser does not draw COLRv1 colour fonts, the runs draw in the style's plain font with its fill.
+
 ## 7. Content is data: the list pattern
 
 Keep content in values, not inside formulas. Then a tool can add, change or remove it without touching the rest. What
@@ -425,8 +582,10 @@ Formulas read the list: `list[i].key`, `at(list, i, fallback)`, `length(list)`, 
 
 ```json
 "controls": {"next": {"kind": "button", "target": "next", "event": "next", "label": "Next town", "enabled": "stop < length(towns) - 1"}},
-{"target": "where", "text": "{{ towns[stop].name }} ({{ stop + 1 }} of {{ length(towns) }})"},
-{"target": "boat", "move": "towns[stop].x", "axis": "x"}
+"bindings": [
+  {"target": "where", "text": "{{ towns[stop].name }} ({{ stop + 1 }} of {{ length(towns) }})"},
+  {"target": "boat", "move": "towns[stop].x", "axis": "x"}
+]
 ```
 
 A block drawn once per row is a use with `items`: `"items": "range(length(towns))", "key": "item",` and
@@ -452,9 +611,17 @@ browser when Playwright is there; `--node-only` opens none.
 
 For an asset, `npx @hypersvg/core test <folder> --min-width 320` runs the phone pass at the narrowest width it is meant for;
 the touch-size and text-size rules apply there. `npx @hypersvg/core check <folder> --json` gives each finding with its
-level (`error` or `warning`), its file and its line, for a tool to read. The browser pass also finds text cut off at
+level (`error`, `warning` or `hint`), its file and its line, for a tool to read. The browser pass also finds text cut off at
 the drawing's edge (`T-TEXT-CLIPPED`) and a sound that never starts (`T-SOUND-SILENT`). Without Playwright the test
 says `SKIPPED`; `--browser required` makes that an error, and `--json` lists what ran and what did not (`coverage`).
+
+`check --review` adds the review findings: among them `W-MOTION-BOUNDS`, `W-BLUR-MOVING` and `W-IDLE-JUMP`. `test`
+always runs them. After the count, `check` lists **hints** (`H-` codes): a simpler or safer way to write something,
+such as `H-FORMULA-REPEATED`. A hint never fails a check. Two experimental pack options:
+`pack --asset <folder> <out> --types` also writes `<out>/<id>.d.ts`, the asset's inputs, outputs and host API as
+TypeScript types. `--shapes` (with or without `--asset`) lists identical shapes a drawing could draw once in `<defs>`
+and reuse with `<use>`, with the bytes each group would save. It changes nothing: a `<use>` copy cannot take its own
+colour role or motion, so share only shapes that never need to differ. These are added after `2.0.0-next.2`.
 
 From a clone of the repository, the same tools are `node engine/v2/tools/check.mjs`, `test.mjs` and `pack.mjs`.
 Always check before you pack. Fix every error; read every warning. A message that names a word names the right one:

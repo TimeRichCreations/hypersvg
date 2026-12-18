@@ -71,4 +71,7 @@ export const tests = {
     ok(/--quick[^\n]*still opens a browser/.test(COMMAND_HELP.test), COMMAND_HELP.test);
     ok(/--node-only[^\n]*no browser/.test(COMMAND_HELP.test), COMMAND_HELP.test);
   },
+  'the check help names every JSON level: error, warning and hint'() {
+    ok(/--json[^\n]*error, warning or hint/.test(COMMAND_HELP.check), COMMAND_HELP.check);
+  },
 };

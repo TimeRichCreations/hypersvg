@@ -1,5 +1,5 @@
 // Stage 2: the formula language (5.6) and templates (5.7).
-import { parse, evaluate, renderTemplate, numberText, printNumber, mix } from '../src/formula.mjs';
+import { parse, evaluate, renderTemplate, numberText, printNumber, mix, deepEqual } from '../src/formula.mjs';
 import { eq, ok, throwsCode } from './helpers.mjs';
 
 const scope = (names = {}, extra = {}) => ({ name: (n) => { if (!(n in names)) { const e = new Error(`unknown ${n}`); e.code = 'E-FORMULA'; throw e; } return names[n]; }, active: (id) => id === 'red', ...extra });
@@ -72,4 +72,15 @@ export const tests = {
     throwsCode(() => parse('1+'.repeat(600) + '1'), 'E-RANGE');
     throwsCode(() => parse('('.repeat(40) + '1' + ')'.repeat(40)), 'E-RANGE');
   },
+  'deepEqual: the same answers as comparing sorted copies, for plain values, lists and records'() {
+    // The value the engine compares before it counts a change: key order never counts, list order does.
+    const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v);
+    const slow = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+    const values = [0, -0, 1, 1.5, '1', '', 'a', true, false, null, [], {}, [1, 2], [2, 1], { a: 1, b: 2 }, { b: 2, a: 1 }, { a: [1, { c: 'x' }] }, { a: [1, { c: 'y' }] }, [null], ['a']];
+    for (const a of values) for (const b of values) eq(deepEqual(a, b), slow(a, b), `${JSON.stringify(a)} and ${JSON.stringify(b)}`);
+    const big = { list: Array.from({ length: 500 }, (_, i) => ({ i })) };
+    ok(deepEqual(big, big), 'the same record is equal at once');
+    ok(deepEqual({ b: 2, a: 1 }, { a: 1, b: 2 }), 'key order never counts');
+  },
 };
+

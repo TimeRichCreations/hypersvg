@@ -78,6 +78,12 @@
   ],
   "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
  },
+ "engine/v2/tests/check-interlock.test.mjs": {
+  "tests": [
+   "fix 32 retest 3: the settings panel's names are not writes"
+  ],
+  "why": "needs a built-in capability's manifest (widgets, D30); runs in the hypersvg-addons checks."
+ },
  "engine/v2/tests/check-refs.test.mjs": {
   "tests": [
    "a setting that no play item names is E-WRITE-INPUT",
@@ -98,6 +104,19 @@
    "a seat filler beyond human must be granted",
    "a signal heard must be granted (E-GRANT)",
    "choice links need a place and a way on"
+  ],
+  "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
+ },
+ "engine/v2/tests/colour-font.test.mjs": {
+  "tests": [
+   "a palette maps the font's first entries to the theme's colour roles; a role the theme lacks keeps the font's colour",
+   "destroy takes the mount's faces and palette rules out of the page; another mount keeps its own",
+   "drawn runs: the colour font and palette where the page draws COLRv1; plain font and fill without it (7.7)",
+   "the checker reads the colour font: a WOFF2 font with a COLR table of version 1 and a CPAL palette; anything else is E-RESOURCE",
+   "the checker: a colorFont the package does not carry is E-REF-UNKNOWN; so is one of another kind and a palette role a theme lacks",
+   "the decision: the colour font only where the page draws COLRv1 and the font loaded, else nothing (plain)",
+   "the page part loads a font only from the package bytes, as bytes: never from an address, never bytes that are not WOFF2",
+   "the page part: the fonts the styles name, each once, only font resources; the COLRv1 test is asked once per window"
   ],
   "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
  },
@@ -191,6 +210,14 @@
   ],
   "why": "imports a built-in capability's code when it loads, so none of its tests can run in the core; it runs in the hypersvg-addons checks until the file is split."
  },
+ "engine/v2/tests/host-mirror-restart.test.mjs": {
+  "tests": [
+   "facing left: text reads the right way (turned back about its x); in a part that faces left too, it is as drawn",
+   "facing left: the drawing sits in one group mirrored about the viewBox middle; its title stays outside",
+   "facing right, or none, draws exactly as before"
+  ],
+  "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
+ },
  "engine/v2/tests/l1-lines-check.test.mjs": {
   "tests": "all",
   "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
@@ -242,6 +269,25 @@
  },
  "engine/v2/tests/r1-richtext.test.mjs": {
   "tests": "all",
+  "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
+ },
+ "engine/v2/tests/range-slider.test.mjs": {
+  "tests": [
+   "E-WIDGET-RANGE: a range's input in another item of the form; plain items keep their old freedom",
+   "E-WIDGET-RANGE: an input the experience does not declare, or one that is not a bounded number",
+   "E-WIDGET-RANGE: low and high name one input",
+   "E-WIDGET-RANGE: low starts above high",
+   "E-WIDGET-RANGE: the two inputs need the same bounds and step",
+   "range: a form lists a range as its low entry and a part for its high input",
+   "range: a pointer takes the nearer handle; a tie waits for the first move",
+   "range: a press takes the handle nearest it, whichever knob lies on top; a tie waits for the direction of the first move",
+   "range: in a right-to-left page Right and Left follow the screen; Up and Down keep their meaning",
+   "range: keys step, page, and go to each handle's own ends",
+   "range: the fixture is clean: it loads, holds a range item the checker reads, and has no finding at all",
+   "range: the handles never cross",
+   "range: values set from outside show clamped: in bounds, and a low above the high shows at the high",
+   "range: values sit on the step lattice inside the bounds"
+  ],
   "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
  },
  "engine/v2/tests/s1-board.test.mjs": {
@@ -305,6 +351,16 @@
    "a timer, host or seat cannot save (E-HUMAN-ONLY); a disabled control does nothing",
    "the host writes progress into the status value, at most 200 characters",
    "without the snapshot capability the call is refused (E-NEEDS-MISSING)"
+  ],
+  "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
+ },
+ "engine/v2/tests/still.test.mjs": {
+  "tests": [
+   "describe() on a mount reads the start scene's drawing, as describe() reads the file",
+   "describe() returns exactly {name, version, viewBox, size, inputs, outputs, roles}, in that order",
+   "the host knob values are the starting values: variants, scale, text, opacity, move and a colour binding follow them",
+   "the still is plain SVG: no tool record, no player marks, no script",
+   "the still is the first paint of each example HyperSVG, drawn by the engine with no browser"
   ],
   "why": "needs a built-in capability, its manifest or an example that needs one (D30); runs in the hypersvg-addons checks."
  },

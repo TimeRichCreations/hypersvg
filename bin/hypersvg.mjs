@@ -45,7 +45,7 @@ export const COMMAND_HELP={
 `,
  check:`Usage: hypersvg check [folder] [options]
   Checks every file of a folder (default: this folder). 0 findings means ready.
-  --json      every finding as JSON, with its level (error or warning), file and line
+  --json      every finding as JSON, with its level (error, warning or hint), file and line
   --review    also the review findings (style and accessibility advice)
 `,
  test:`Usage: hypersvg test [folder] [options]
@@ -63,6 +63,10 @@ export const COMMAND_HELP={
   --asset          write a HyperSVG instead: one .svg file, <out>/<id>.svg (text only: no add-ons or media files)
   --allow <name>   allow an add-on the experience needs
   --test           keep test hooks in the page (for test tools)
+  --shapes         also list identical shapes that could be shared with <use>, and the bytes each would save
+                   (experimental; a hint, nothing is changed)
+  --types          with --asset: also write <out>/<id>.d.ts, the HyperSVG's inputs and outputs for TypeScript
+                   (experimental)
 `,
  unpack:`Usage: hypersvg unpack <id>.svg <folder> [--force]
   Writes a HyperSVG's files back into <folder>. --force replaces files that are there.

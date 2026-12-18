@@ -1,0 +1,142 @@
+{
+  "format": "hsvg/2.0",
+  "kind": "experience",
+  "id": "roadster",
+  "language": "en",
+  "about": {
+    "title": "Roadster",
+    "description": "A test contract for the .d.ts tool: every kind of input and output."
+  },
+  "inputs": {
+    "colour": {
+      "kind": "knob",
+      "type": "string",
+      "maxLength": 8,
+      "enum": [
+        "ocean",
+        "ember",
+        "moss"
+      ],
+      "initial": "ocean"
+    },
+    "length": {
+      "kind": "knob",
+      "type": "number",
+      "minimum": 0.8,
+      "maximum": 1.6,
+      "step": 0.1,
+      "initial": 1
+    },
+    "roofOpen": {
+      "kind": "knob",
+      "type": "boolean",
+      "initial": false
+    },
+    "headline": {
+      "kind": "content",
+      "type": "string",
+      "maxLength": 40,
+      "initial": "Take the long road"
+    },
+    "shopLink": {
+      "kind": "content",
+      "type": "string",
+      "contentType": "url",
+      "maxLength": 80,
+      "initial": "https://example.org/roadster"
+    },
+    "note": {
+      "kind": "content",
+      "type": "string",
+      "contentType": "freeText",
+      "maxLength": 80,
+      "editableBy": [
+        "person"
+      ]
+    },
+    "honk": {
+      "kind": "trigger"
+    },
+    "pick": {
+      "kind": "trigger",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "choice": {
+            "type": "string",
+            "maxLength": 8,
+            "enum": [
+              "left",
+              "right"
+            ]
+          }
+        },
+        "required": [
+          "choice"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "values": {
+    "honks": {
+      "type": "number",
+      "initial": 0,
+      "minimum": 0,
+      "maximum": 99
+    }
+  },
+  "outputs": {
+    "honked": {
+      "kind": "event",
+      "payload": {
+        "type": "object",
+        "properties": {
+          "times": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 99
+          }
+        },
+        "required": [
+          "times"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "turned": {
+      "kind": "event"
+    },
+    "turns": {
+      "kind": "record",
+      "maxRows": 16,
+      "row": {
+        "type": "object",
+        "properties": {
+          "way": {
+            "type": "string",
+            "maxLength": 8
+          }
+        },
+        "required": [
+          "way"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "honkCount": {
+      "kind": "result",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 99,
+      "value": "honks"
+    }
+  },
+  "story": {
+    "start": "road",
+    "scenes": {
+      "road": "scenes/road/scene.json"
+    },
+    "endless": true
+  }
+}

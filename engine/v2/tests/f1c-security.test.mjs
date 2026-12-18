@@ -74,6 +74,7 @@ export const tests = {
     const d = new Drawing(p);
     d.mountScene('one');
     p.template = () => { throw new RangeError('Maximum call stack size exceeded'); };
+    p.bindCache = false; // the binding is evaluated again, not taken from its kept result (runtime bound())
     p.bindingPhase(() => d.paint());
     ok(d.faults.some(f => f.code === 'E-EVENT-LOOP'), JSON.stringify(d.faults));
   },

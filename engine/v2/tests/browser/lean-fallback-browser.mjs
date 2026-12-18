@@ -39,7 +39,11 @@ const plain = fs.readFileSync((await packAsset(path.join(repo, 'engine', 'v2', '
 fs.rmSync(out, { recursive: true, force: true });
 const a = readAsset(plain);
 const files = { ...a.files };
-files[a.drawing] = files[a.drawing].replace('<circle cx="268" cy="68" r="20" fill="#2563eb"/>', '<circle cx="268" cy="68" r="20" fill="#2563eb" data-hsvg-color="accent"/>');
+// The state text is painted by the ink role, so the per-role rule (7.7.1: only roles that paint text or the focus ring
+// are held to a ratio) has a text role for the failing set to drop.
+files[a.drawing] = files[a.drawing].replace('<circle cx="268" cy="68" r="20" fill="#2563eb"/>', '<circle cx="268" cy="68" r="20" fill="#2563eb" data-hsvg-color="accent"/>')
+  .replace('<text id="state" x="300" y="222" text-anchor="middle" font-size="24" fill="#111827">', '<text id="state" x="300" y="222" text-anchor="middle" font-size="24" fill="#111827" data-hsvg-color="ink">');
+if (!files[a.drawing].includes('data-hsvg-color="ink"')) throw new Error('the test lamp\'s state text was not found');
 const lamp = makeAsset({ id: a.id, drawing: a.drawing, files });
 const PASS = { surface: '#0f172a', ink: '#f8fafc', accent: '#38bdf8', sun: '#facc15' };
 const FAIL = { surface: '#0f172a', ink: '#334155', accent: '#38bdf8', sun: '#facc15' };
@@ -163,6 +167,7 @@ const seen = (tab) => tab.evaluate((ids) => ({
     return [id, {
       surface: root?.querySelector('svg > rect[data-hsvg-color="surface"]')?.getAttribute('fill') ?? null,
       accent: root?.querySelector('circle[data-hsvg-color="accent"]')?.getAttribute('fill') ?? null,
+      ink: root?.querySelector('text[data-hsvg-color="ink"]')?.getAttribute('fill') ?? null,
       markup: !!root?.querySelector('svg'),
     }];
   })),
@@ -190,7 +195,7 @@ async function playsThroughFull(name, what, fullRequest) {
   const players = out.element !== undefined ? 5 : 4;
   want(s.styles.length >= players && s.styles.every(n => n === NONCE), `${what}: the nonce is on every style the players add, through both mounts and the element (${s.styles.filter(n => n === NONCE).length} of ${s.styles.length}, ${players} players)`);
   want((out.errors.fullFail || []).includes('W-HOST-COLOR-CONTRAST') && (out.errors.leanFail || []).includes('W-HOST-COLOR-CONTRAST'), `${what}: onError hears the refused colours on both mounts (${JSON.stringify(out.errors)})`);
-  want(s.fullFail.surface !== FAIL.surface, `${what}: the refused colours do not apply`);
+  want(s.fullFail.ink !== FAIL.ink && s.fullFail.surface !== FAIL.surface && s.leanFail.ink !== FAIL.ink, `${what}: the dropped colours do not apply (ink ${s.fullFail.ink}, ${s.leanFail.ink}; surface ${s.fullFail.surface})`);
   // A press: onMove hears it and the host clock is read, on both mounts.
   for (const id of ['full', 'lean']) await pressSwitch(tab, id);
   const after = await tab.evaluate(() => window.out);

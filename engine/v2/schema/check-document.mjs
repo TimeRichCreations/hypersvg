@@ -14,6 +14,33 @@ function presetInNeeds(n, name) {
   return `${n} is a preset: a preset goes in presets, not needs. Remove it from needs and use it as {"presets": [{"use": "${name}@<version>", "as": "<id>", "with": {...}}]} (12.3)`;
 }
 
+// A clip's times (6.7): each track's key times rise from 0 to at most durationMs, and each marker lies inside the
+// duration. Keys out of order would make the browser refuse the clip's animation at mount (Element.animate takes only
+// rising offsets), and a time past the end is never reached. E-RANGE.
+function clipTimes(doc) {
+  const out = [];
+  const clips = doc.clips && typeof doc.clips === 'object' && !Array.isArray(doc.clips) ? doc.clips : {};
+  for (const [id, c] of Object.entries(clips)) {
+    if (!c || typeof c !== 'object' || typeof c.durationMs !== 'number') continue;
+    const at = `/clips/${id}`;
+    (Array.isArray(c.tracks) ? c.tracks : []).forEach((t, i) => {
+      let last = -Infinity;
+      (Array.isArray(t?.keys) ? t.keys : []).forEach((k, j) => {
+        const ms = Array.isArray(k) ? k[0] : undefined;
+        if (typeof ms !== 'number') return;
+        const where = `${at}/tracks/${i}/keys/${j}/0`; const name = `clip ${id}, track ${t.id ?? `#${i}`}`;
+        if (ms < last) out.push({ code: 'E-RANGE', path: where, message: `${name}: key time ${ms} comes after ${last}; key times rise (6.7)` });
+        else if (ms > c.durationMs) out.push({ code: 'E-RANGE', path: where, message: `${name}: key time ${ms} is past the clip's durationMs ${c.durationMs} (6.7)` });
+        last = Math.max(last, ms);
+      });
+    });
+    (Array.isArray(c.markers) ? c.markers : []).forEach((m, j) => {
+      if (typeof m?.atMs === 'number' && m.atMs > c.durationMs) out.push({ code: 'E-RANGE', path: `${at}/markers/${j}/atMs`, message: `clip ${id}: marker ${m.id ?? `#${j}`} at ${m.atMs} ms is past the clip's durationMs ${c.durationMs} (6.7)` });
+    });
+  }
+  return out;
+}
+
 export function makeDocumentChecker(schemas) {
   // schemas: { kinds: {name: schema}, capabilities: {name: schema} }
   const capNames = new Set(Object.keys(schemas.capabilities));
@@ -97,7 +124,7 @@ export function makeDocumentChecker(schemas) {
     const schema = compose(doc.kind, needs);
     // Grammar moved to a 2.1 draft is refused by name (E-DRAFT), not as an unknown key.
     const drafts = draftUses(doc);
-    diags.push(...drafts, ...withoutCovered(new Validator().validate(schema, doc, { needs }), drafts));
+    diags.push(...drafts, ...withoutCovered(new Validator().validate(schema, doc, { needs }), drafts), ...clipTimes(doc));
     if (ctx.file && typeof doc.id === 'string') {
       const parts = ctx.file.split('/');
       const base = parts[parts.length - 1].replace(/\.json$/, '');

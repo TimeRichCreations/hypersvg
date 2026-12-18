@@ -182,6 +182,9 @@ the one-page guide and this chapter).
 3. Everything else is an add-on, ours or anyone's, through the same door.
 4. The formula language (5.6) is settled. Its function list is a slot under rule 2.
 
+A HyperSVG that uses a word added after `2.0.0-next.2`, such as the function `remap`, names the first player that has
+it (`minPlayer`, 2.13), so an older player refuses it with a clear message instead of misreading it.
+
 **The core boundary (D28, D30, D31, D39 to D45).** Every word of the format is in exactly one place:
 
 | Place | What it holds | Where it is written |

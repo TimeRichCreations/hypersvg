@@ -260,3 +260,11 @@ point at a likely slip that the art may also mean on purpose.
   is `W-COLOR-UNMARKED`. A change of theme leaves it as drawn. White, black and a role that every theme paints alike
   are left out. The message names the role and the mark to add. (Stress test B: a hard-coded colour was missed by
   every check.)
+- **Motion.** Added for 2.0 final. A part whose motion can carry it past the stage's edge is `W-MOTION-BOUNDS`
+  (6.2.1); a blur filter on a part that moves is `W-BLUR-MOVING` (6.2.1); a looping clip whose first frame is away
+  from the drawn pose is `W-IDLE-JUMP` (6.7).
+
+Hints are not review findings. `check.mjs` gives them with or without `--review`, after the findings and with their
+own count: `H-FORMULA-REPEATED`
+(5.2), `H-COLOR-ROLE-FAINT` (6.2.3) and `H-INTERLOCK-PATH` (5.14, A11.1). A hint never fails a check and never changes
+the exit code (10.12). In `--json` each has the level `hint`.

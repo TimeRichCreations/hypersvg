@@ -4,11 +4,11 @@
 //   node engine/v2/tools/bundle-asset.mjs --check    # exit 1 when a committed file is not what the engine makes now
 //   node engine/v2/tools/bundle-asset.mjs <out folder>
 // - hypersvg-asset.js (full), from web/asset-bundle-entry.mjs: the whole player, its full check and the core schemas.
-//   It exports what asset-web.mjs exports (mount, mountAsync, useSchemas, sharedSchemas, HyperSvgAsset, VERSION,
+//   It exports what asset-web.mjs exports (mount, mountAsync, check, useSchemas, sharedSchemas, HyperSvgAsset, VERSION,
 //   elementVersion, repack, readAsset), the internal checkedParts, the checked mount the lean file borrows, and the
 //   internal logicPort.
 // - hypersvg-asset-lean.js (lean), from web/asset-lean.mjs: plays a file placed with integrity; no schemas inside. It
-//   exports mountAsync, HyperSvgAsset, useSchemas, sharedSchemas, VERSION, elementVersion and the internal logicPort.
+//   exports mountAsync, check, HyperSvgAsset, useSchemas, sharedSchemas, VERSION, elementVersion and the internal logicPort.
 //   Its FULL_PLAYER is the
 //   full file beside it, with the lean file's own query string.
 // It uses the packer's bundler (pack.mjs bundle) with dynamic: a load on demand of a module in the build takes the
@@ -31,9 +31,9 @@ export const LEAN = path.join(web, 'hypersvg-asset-lean.js');
 const SCHEMAS_FILE = path.join(web, 'asset-schemas.mjs');
 const BUILDS = {
   full: { out: BUNDLE, entry: path.join(web, 'asset-bundle-entry.mjs'), lazy: [],
-    exports: ['mount', 'mountAsync', 'useSchemas', 'sharedSchemas', 'HyperSvgAsset', 'VERSION', 'elementVersion', 'repack', 'readAsset', 'checkedParts', 'logicPort'] },
-  lean: { out: LEAN, entry: path.join(web, 'asset-lean.mjs'), lazy: [path.join(web, 'audio-web.mjs')],
-    exports: ['mountAsync', 'HyperSvgAsset', 'useSchemas', 'sharedSchemas', 'VERSION', 'elementVersion', 'logicPort'] },
+    exports: ['mount', 'mountAsync', 'check', 'useSchemas', 'sharedSchemas', 'HyperSvgAsset', 'VERSION', 'elementVersion', 'repack', 'readAsset', 'stillOf', 'describe', 'checkedParts', 'logicPort'] },
+  lean: { out: LEAN, entry: path.join(web, 'asset-lean.mjs'), lazy: [path.join(web, 'audio-web.mjs'), path.join(web, 'idle-web.mjs'), path.join(web, 'drag-web.mjs')],
+    exports: ['mountAsync', 'check', 'HyperSvgAsset', 'useSchemas', 'sharedSchemas', 'VERSION', 'elementVersion', 'logicPort'] },
 };
 const KINDS = ['experience', 'scene', 'component', 'shell'];
 
@@ -54,7 +54,7 @@ export function schemasText(kind) { // internal
 export function bundleAsset(kind = 'full') {
   const build = BUILDS[kind];
   if (!build) throw new Error(`no one-file build "${kind}"`);
-  const b = bundle(build.entry, [], { texts: { [SCHEMAS_FILE]: schemasText(kind) }, labels: { [SCHEMAS_FILE]: `engine/v2/web/asset-schemas.mjs (${kind === 'full' ? 'the schemas' : 'the addresses'})` }, dynamic: { lazy: build.lazy } });
+  const b = bundle(build.entry, [], { squeeze: true, texts: { [SCHEMAS_FILE]: schemasText(kind) }, labels: { [SCHEMAS_FILE]: `engine/v2/web/asset-schemas.mjs (${kind === 'full' ? 'the schemas' : 'the addresses'})` }, dynamic: { lazy: build.lazy } });
   const from = posix(path.relative(repo, build.entry));
   const text = [
     `/*! HyperSVG one-file player (${kind}), engine ${VERSION}. ${PLAYER_NOTICE} */`,

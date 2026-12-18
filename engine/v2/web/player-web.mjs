@@ -8,14 +8,14 @@
 //   carries the checkers, which a packed page does not (D19).
 // Plain ES modules, served as files; no network beyond the page's own origin.
 // API labels (spec 10.16, D63), as the package's ./player: VERSION is stable; play is experimental; boot, useAudio,
-// chooseFrame, learnFits, reducedUnder and linkWithoutHostLine are internal.
+// useIdle, chooseFrame, learnFits, reducedUnder and linkWithoutHostLine are internal.
 import { readExperience } from '../src/read.mjs';
 import { Player } from '../src/story.mjs';
 import { checkSetting, MOVES } from '../src/runtime.mjs';
 import { Drawing, narrowLayouts } from '../src/drawing.mjs';
 import { hostApi } from '../src/host.mjs';
 import { attachInput } from './input-web.mjs';
-import { nextDue, framesSince } from '../src/sleep.mjs';
+import { nextDue, framesSince, framePeriod } from '../src/sleep.mjs';
 import { packageMeasures, experienceResources } from '../src/host-profile.mjs';
 export { VERSION } from '../src/version.mjs';
 import { chooseLayout, shapeMapsOf, aspectsOf, directionOf, inputPicks, picksFor, pickedLayout, trueSizes, nearestSize, activeShape } from '../src/layout.mjs';
@@ -100,6 +100,15 @@ export function learnFits(d, roots, memory) {
 // nothing sounds, and an experience with no sound resource and no made sound cannot ask for one.
 let attachAudio = null;
 export function useAudio(attach) { attachAudio = attach; }
+// Idle loops run by the browser (6.7) are a page part too: idle-web.mjs calls useIdle when it loads. A packed page
+// carries it only when an experience has a clip that may run as an idle loop (src/on-demand.mjs usesIdleLoops); a
+// HyperSVG page loads it only then. Without it every clip plays from script, as before.
+let idleLoops = null;
+export function useIdle(make) { idleLoops = make; }
+// Dragged controls (added for 2.0 final): drag-web.mjs sets drag.part when it loads, the same way; a page carries it
+// only when its experience has a slider, dial or drag item. It gives calmer events, a person's hold and the pointer
+// under scaled pages.
+export const drag = {};
 const SILENT = { log: [], lines: [], advance() {}, destroy() {}, stats: async () => ({ armed: false, requests: 0, started: 0, decoded: 0, failed: [], music: null }) };
 
 export async function boot(container, { filesUrl, files: givenFiles = null, schemasUrl, checked = false, ...rest } = {}) {
@@ -113,6 +122,8 @@ export async function boot(container, { filesUrl, files: givenFiles = null, sche
   // checkers and the kit loader); a packed page only parses what the packer checked and flattened.
   if (!checked && !rest.modules) await import('../src/capabilities/all.mjs');
   if (!checked) await import('./audio-web.mjs');
+  if (!checked) await import('./idle-web.mjs');
+  if (!checked) await import('./drag-web.mjs');
   const load = checked ? null : (await import('../src/load.mjs')).loadExperience;
   return play(container, { files, schemas, test: true, wholePage: !framed, ...(load ? { load } : {}), ...rest });
 }
@@ -185,7 +196,7 @@ function linkWithoutHost(state, container, host) {
   return (f) => { if (f?.code === 'E-GRANT' && /openUrl/.test(String(f?.message ?? ''))) tell(linkWithoutHostLine(state.player)); };
 }
 
-export function play(container, { files, schemas = null, assets = null, assetsUrl = './', capabilities = {}, manualClock = false, start = null, partition = 'device', onError: givenOnError = null, test = false, widgets = {}, host = null, options = {}, members = null, modules = null, wholePage = false, load = readExperience, kitted = null, previewHost = false, timeLimits = null, faultBox = true, nonce = null, language = null, clock = null, onMove = null, theme = null, colors = null, checkColors = null, sleep = false, muted = false }) {
+export function play(container, { files, schemas = null, assets = null, assetsUrl = './', capabilities = {}, manualClock = false, start = null, partition = 'device', onError: givenOnError = null, test = false, widgets = {}, host = null, options = {}, members = null, modules = null, wholePage = false, load = readExperience, kitted = null, previewHost = false, timeLimits = null, faultBox = true, nonce = null, language = null, clock = null, onMove = null, theme = null, colors = null, checkColors = null, sleep = false, muted = false, pointerOnly = false, face = null }) {
   // The host's error callback always hears {code, message} and what else is known (D63): every call below gives a
   // message; a failure with no code of its own is E-HOST-ERROR (src/error-detail.mjs says the same).
   const onError = givenOnError && ((d) => givenOnError({ ...d, code: d.code || 'E-HOST-ERROR' }));
@@ -216,7 +227,9 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
   // hears every move (9.6).
   try { player = new Player(loaded.experience, { capabilities, storage, host, options, measures, modules, wallClock: clock || (() => Date.now()), onMove }); } catch (e) { if (!e?.code) throw e; made = e; }
   // nonce: the host page's CSP nonce, given to every <style> the player adds (added after 2.0.0-next.0).
-  const state = { player, namespace, drawing: null, scene: null, loaded, errors: [], stopped: null, nonce };
+  // face (added after 2.0.0-next.2): the host mirror's drawing hook (facing-web.mjs face), given by a mount that faces
+  // left; host.facing(side) changes state.face.
+  const state = { player, namespace, drawing: null, scene: null, loaded, errors: [], stopped: null, nonce, face };
   // A fault from a control, a timer, a marker, an effect or the start stops the experience with a visible message
   // naming the code and the owner's address (9.2). Every path (a real press, a key, the test hook, the clock) comes
   // here. After it, the clock stops and input is ignored.
@@ -230,6 +243,7 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
     if (state.stopped) return;
     linkRefused?.(f);
     state.stopped = { code, address, message, source };
+    state.idle?.freeze(); // idle loops hold where they are
     running = false;
     player?.stop?.(f, source); // the engine's one stopped state: no later transaction, clock tick or host call
     onError?.({ code, address, message, source });
@@ -299,14 +313,17 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
     return stoppedAtStart();
   }
   if (hostSet.theme === undefined) delete hostSet.theme;
-  // The host's colours (7.7.1, experimental): checked once against the contrast rules, all or nothing. A set that
-  // fails keeps the author's theme, and the host hears why (W-HOST-COLOR-VALUE, W-HOST-COLOR-CONTRAST). The mounts
+  // The host's colours (7.7.1, experimental): checked once against the contrast rules of the roles that paint text or
+  // the focus ring. A failing pair drops one role and the rest apply; the host hears each dropped role
+  // (W-HOST-COLOR-CONTRAST), or why the whole set is refused (W-HOST-COLOR-VALUE). The mounts
   // pass the check (checkColors: src/host-colors.mjs hostColors), so a packed page's core does not carry it.
-  if (colors !== null && colors !== undefined && checkColors) {
-    const hc = checkColors(player.exp, colors, hostSet.theme);
-    state.colors = hc.roles;
+  const checkedColors = (set) => {
+    const hc = checkColors(player.exp, set, hostSet.theme);
+    if (!hc.refused) { state.colors = hc.roles; state.colorCheck = hc; }
     for (const w of hc.warnings) { state.errors.push(w.message); if (onError) onError(w); else console.warn(`hsvg: ${w.code} ${w.message}`); }
-  }
+    return hc;
+  };
+  if (colors !== null && colors !== undefined && checkColors) checkedColors(colors);
   const hostLanguage = hostSet.language ?? hostDefault.language;
   if (hostLanguage !== undefined) player.state.ambient.language = hostLanguage;
   player.setSize(sizeNow());
@@ -383,7 +400,7 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
   const blockOf = (address) => (address === shellId ? player.exp.shell : player.exp.scenes[address]);
   // A whole drawing for the space: the shell and its stage's scene, or the scene alone. memory: address -> layout.
   const build = (memory, space) => {
-    const d = new Drawing(player, { namespace, layouts: memory, picks: state.picks, theme: state.picks.experience.theme, colors: state.colors || null, stageSizes, nonce });
+    const d = new Drawing(player, { namespace, layouts: memory, picks: state.picks, theme: state.picks.experience.theme, colors: state.colors || null, stageSizes, nonce, face: state.face });
     if (shellId) {
       d.mountShell(shellId, choose(memory, shellId, blockOf(shellId), space), space);
       const st = d.stageSpace();
@@ -589,7 +606,11 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
     const next = readPicks();
     if (next.bad.length) { const b = next.bad[0]; halt({ code: 'E-AXIS-INPUT', address: b.address, message: `axis ${b.id}: ${JSON.stringify(b.value)} is not one of its options (${b.options.join(', ')})` }, 'binding'); return true; }
     if (JSON.stringify(next) === JSON.stringify(state.picks)) return false;
+    const was = state.picks;
     state.picks = next;
+    // Only a theme pick changed: the mounts re-colour in place when the theme changes only colours (focus and
+    // elements stay; src/host-colors.mjs attach).
+    if (state.recolour?.(was, next)) return true;
     const lang = next.experience.language;
     if (lang && lang !== player.state.ambient.language) {
       state.fault(player.setLanguage(lang), 'host');
@@ -614,8 +635,9 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
   };
   show();
 
-  // Controls: pointer and keyboard (5.11), with their roles, tab stops and names.
-  const input = attachInput(player, state, container, window);
+  // Controls: pointer and keyboard (5.11), with their roles, tab stops and names. pointerOnly (added after 2.0.0-next.2,
+  // the mounts' controls 'pointer-only', controls-web.mjs): no tab stops of their own.
+  const input = attachInput(player, state, container, window, drag.part, pointerOnly);
   // A changed list of a repeated use (4.5, player.state.lists) draws the uses again in their new slots; focus stays on
   // the control of the same id.
   const redrawLists = () => {
@@ -625,6 +647,7 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
     input.sync(true);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   };
+  state.redraw = redrawLists; // a new facing (facing-web.mjs) draws the art again
   state.lists = player.state.lists || 0;
   // sleep's state (see the frame loop below).
   let offscreen = false; let asleep = false; let queued = true; let wakeTimer = null; let period = 1000 / 60; let fresh = false; let measured = false;
@@ -647,23 +670,30 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
   // The page parts of the installed capabilities (src/capabilities.mjs): the shell's HTML widgets over their slots
   // (A6.1), the snapshot's PNG. Each is drawn at once, not on the first clock tick.
   state.caps = player.caps.attach({ player, state, container, win: window, options: { widgets, onError, assets, assetsUrl, test } });
+  // Idle loops run by the browser (6.7; idle-web.mjs, when the page has it) are synced and destroyed with them.
+  if (idleLoops) state.caps[' idle'] = state.idle = idleLoops(player, state, manualClock);
   state.widgets = state.caps.shell || null;
   for (const part of Object.values(state.caps)) part.sync?.();
   // Captions of spoken lines (6.11) are the lines capability's page part (captions-web.mjs).
   state.captions = state.caps.lines || null;
-  // The host API; a restart shows the new run's scene.
-  state.host = hostApi(player, { onError, test, onRestart: () => { state.scene = null; after(); } });
+  // The host API; a restart shows the new run's scene. calmEvents: calmer events, when the page has drag-web.mjs.
+  state.host = hostApi(player, { onError, test, onRestart: () => { state.scene = null; after(); }, calmEvents: drag.part?.calm });
   linkRefused = linkWithoutHost(state, container, host);
   // The ladder's read-out (8.4), for a studio: per block address, its tier, the steps its rules used and its texts
   // ({binding, field, text, px, lines, outcome}). A copy; {} when no block needs fit.
   state.ladder = () => structuredClone(state.drawing?.ladder ?? {});
   state.host.ladder = state.ladder;
+  // The mounts' colour calls (experimental, 7.7.1, 10.14): re-colouring in place, host.colors(set), host.still() and
+  // host.describe() come with the colour check they pass (src/host-colors.mjs attach), so a packed page's core
+  // carries none of them.
+  checkColors?.attach?.({ state, exp: player.exp, theme: hostSet.theme, checked: checkedColors, paint, relayout, box: winSpace, experience: loaded.experience, options, language, modules, capabilities });
   let last = null;
   const tick = (t) => {
     if (!running) return;
     if (last !== null) state.audio.advance(Math.min(100, t - last));
     if (last !== null && !manualClock && !state.host.paused) {
-      const results = player.advance(Math.min(100, Math.round(t - last)));
+      // A frame's time can come before the catch-up of a wake that ran inside that frame: never a step back.
+      const results = player.advance(Math.max(0, Math.min(100, Math.round(t - last))));
       for (const r of results) state.fault(r, 'timer');
     }
     // after() paints only what changed, so it runs every frame: a host change committed while paused or under a
@@ -681,7 +711,8 @@ export function play(container, { files, schemas = null, assets = null, assetsUr
   // and the current state is drawn as the piece comes back.
   const frameDone = (t) => {
     queued = false;
-    if (fresh && last !== null && t - last > 0) { period = t - last; measured = true; } // a whole frame since the last one
+    const seen = fresh ? framePeriod(last, t) : null; // a whole frame since the last one
+    if (seen !== null) { period = seen; measured = true; }
     last = t; fresh = true;
     if (!running || state.destroyed) return;
     const due = measured ? drowsy() : null; // no sleep before the frame period is known

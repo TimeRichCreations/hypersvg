@@ -22,6 +22,25 @@ A11.10: section 8.n is A11.n+1).
 |---|---|---|---|
 | `on-route` | `route`, `tolerance` | The subject stays on the drawn route (a wheel touches the road), within `tolerance` drawing coordinates. | files by construction, else playing |
 | `solvable` | `goal` (an output event or result that counts as won), `searchBudget` (inputs tried, 1..1,000,000) | Every playable scene of a game can be won (every level solvable): a bounded search over the legal inputs (A4.1) and harness actions (A8.5) finds a winning input log. Drags, holds and throws are drawn by the seeded mixer (5.6.5): straight paths between two points in the target's motion range, over 100..2000 ms. The receipt keeps that log under `witness`, and the witness is replayed to confirm. | playing |
+| `interlock` | `states` (two or more machine states of the block, as `active()` names them, 5.14) | No two of the states are active together after any event or timer. The checker tries every event the machines hear and every timer, in the dispatch order of 5.14; a guard that `active()` settles is followed, and any other guard may pass or fail. A `must` rule it cannot prove gives the warning `W-INTERLOCK-PATH`, and the message names the path that reaches two states together; a `should` rule gives the hint `H-INTERLOCK-PATH` instead. Neither stops a save or play. | files |
+
+A guard such as `!active('moving')` keeps two states apart on one transition only. Where another path still reaches both, the checker gives the hint `H-INTERLOCK-PATH`; an `interlock` rule makes the check a proof.
+
+The `interlock` kind was added after `2.0.0-next.2` (D70). An older checker refuses the kind, so a HyperSVG that
+declares one names `minPlayer` in its record (10.15). A name in `states` that is no state of the block's machines is
+`E-REF-UNKNOWN`. The checker looks at no more than 20,000 combinations of states: past that, a `must` rule gives
+`W-INTERLOCK-PATH` (not proven, split the machines or use fewer states), and a `should` rule gives nothing.
+
+The proof follows only what `active()` settles. A guard that reads anything else (a value, an input, `event.<key>`,
+`now`, `active()` through a computed) may pass or fail on any step, and a path through it counts: its words say
+`if ready passes`. So a `must` rule is proven only when the machines keep the states apart by themselves: guard each
+transition into one of the states with `!active()` of the others, or let one machine drive the other's events. A rule
+kept only by a value (one machine sets `doorLocked`, the other's guard reads it) gives `W-INTERLOCK-PATH` with that
+path: guard with `active()` to have it proven, or make it `should`, which turns the path into the hint
+`H-INTERLOCK-PATH`. An interlock is a check the author asks for, not a promise of the player: the warning never
+refuses a file. A guard that faults rolls the
+event back (9.2), so a path never passes through it. The proof needs no knowledge of who writes what, so it holds
+whatever writes a value: an action, an add-on, a list's new row, a host call.
 
 Graph validity (every scene reachable, no dead ends, bounded timed loops) is a format check of 3.9, not a rule kind.
 

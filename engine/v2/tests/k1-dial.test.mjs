@@ -17,11 +17,11 @@ async function files() {
   return Object.fromEntries(rels.map(r => [r, src.read(r)]));
 }
 const source = (f) => ({ read: (rel) => (rel in f ? (typeof f[rel] === 'string' ? f[rel] : JSON.stringify(f[rel])) : null) });
-async function findings(edit = () => {}) {
+async function findings(edit = () => {}, said = false) {
   const f = await files();
   f['components/knob/component.json'] = JSON.parse(f['components/knob/component.json']);
   edit(f, f['components/knob/component.json']);
-  return checkExperience(source(f), schemas()).diags.map(d => `${d.code} ${d.path}`);
+  return checkExperience(source(f), schemas()).diags.map(d => `${d.code} ${d.path}${said ? `: ${d.message}` : ''}`);
 }
 // A player with its drawing, painted after each step.
 export async function playKnobs(edit) {
@@ -134,7 +134,16 @@ export const tests = {
     return findings((f, c) => { c.clips = { wobble: { durationMs: 200, tracks: [{ id: 'w', target: 'knob', channel: 'rotate', keys: [[0, 0], [200, 5]] }] } }; })
       .then(f => ok(f.includes('E-WRITER /clips/wobble/tracks/0'), f.join('; ')));
   },
-  'item 1 checker: W-CONTROL-STILL when no binding of the part\'s channel reads the value'() {
+  'item 1 checker: the E-WRITER of a clip on a dial\'s rotate names no binding where there is none'() {
+    const wobble = (f, c) => { c.clips = { wobble: { durationMs: 200, tracks: [{ id: 'w', target: 'knob', channel: 'rotate', keys: [[0, 0], [200, 5]] }] } }; };
+    return Promise.all([findings((f, c) => { wobble(f, c); c.bindings.splice(0, 1); }, true), findings(wobble, true)]).then(([none, bound]) => {
+      for (const f of [none, bound]) {
+        const m = f.find(x => x.startsWith('E-WRITER /clips/wobble/tracks/0') && x.includes('which dial'));
+        ok(m && /a clip may not turn it/.test(m) && !/binding .*is the one writer/.test(m), f.join('; '));
+      }
+    });
+  },
+  'item 1 checker: W-CONTROL-STILL when a binding of the part\'s channel does not read the value'() {
     return Promise.all([
       findings((f, c) => { c.bindings[0].rotate = '-135'; }),
       findings((f, c) => { c.bindings.splice(0, 1); }),
@@ -142,12 +151,13 @@ export const tests = {
       // A line slider: the same warning for its axis channel.
       findings((f, c) => {
         c.controls.turn = { kind: 'slider', axis: 'x', target: 'knob', value: 'share', range: [0, 10], label: 'x' };
-        c.bindings[0] = { target: 'knob', rotate: 'share' };
+        c.bindings[0] = { target: 'knob', move: '3', axis: 'x' };
         f['components/knob/knob.svg'] = f['components/knob/knob.svg'].replace('rotate -135..135', 'move-x 0..10');
       }),
     ]).then(([constant, none, computed, line]) => {
       ok(constant.includes('W-CONTROL-STILL /controls/turn'), constant.join('; '));
-      ok(none.includes('W-CONTROL-STILL /controls/turn'), none.join('; '));
+      // No binding at all: the player turns the part from the value by itself, so nothing to warn about.
+      eq(none, [], 'no binding: the part moves by itself');
       eq(computed, [], 'through a computed value');
       ok(line.includes('W-CONTROL-STILL /controls/turn'), line.join('; '));
     });
@@ -160,11 +170,11 @@ export const tests = {
       return checkExperience(source(f), schemas()).diags.filter(d => d.code === 'W-CONTROL-STILL').map(d => d.message).join('; ');
     };
     return Promise.all([
-      said((f, c) => { c.bindings.splice(0, 1); }),
+      said((f, c) => { c.bindings[0].rotate = '0'; }),
       said((f, c) => {
         c.values.level = { type: 'number', minimum: 10, maximum: 100, initial: 10 };
         c.controls.turn = { kind: 'slider', axis: 'x', target: 'knob', value: 'level', range: [0, 200], label: 'Level' };
-        c.bindings.splice(0, 1);
+        c.bindings[0] = { target: 'knob', move: '0', axis: 'x' };
         f['components/knob/knob.svg'] = f['components/knob/knob.svg'].replace('rotate -135..135', 'move-x 0..200');
       }),
     ]).then(([dial, slider]) => {

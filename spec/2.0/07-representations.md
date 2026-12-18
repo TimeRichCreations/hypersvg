@@ -362,29 +362,56 @@ another; an experience's `theme` overrides it. From a kit document:
 
 ### 7.7.1 Host colours (experimental)
 
-Added after `2.0.0-next.0`. **Experimental** (D65): it may change in a minor version, with a note.
+Added after `2.0.0-next.0`. **Experimental** (D65): it may change in a minor version, with a note. For 2.0 final the
+check became role by role, and `colors(set)` changes the colours while playing (D70).
 
 A host may pass its own colours for some or all of the experience's colour roles when it mounts it: the mount option
 `colors` (`{accent: '#bf360c', 'on-accent': '#ffffff'}`, 10.6) or the `<hypersvg-asset>` attribute `colors`
-(`"accent: #bf360c; on-accent: #ffffff"`, 10.14). The player checks the set once, before the first paint.
+(`"accent: #bf360c; on-accent: #ffffff"`, 10.14). The player checks the set before the first paint, and again for each
+new set (below).
 
 - **Values.** Each key is one of the experience's colour roles: a role of the theme the drawing may show. Each value
   is a six-digit hex colour, as in a theme. Anything else refuses the whole set (`W-HOST-COLOR-VALUE`).
-- **The contrast rules of a declared theme.** The set, laid over a theme's colour roles, must keep the pairs of 7.7:
-  ink, muted, success, warning and danger on surface 4.5:1; the focus colour (`accent-2`) on surface 3:1; each
-  `on-<role>` on `<role>` 4.5:1; each text style's colour on surface and its text on its highlight at the text ratio
-  (8.9); and each `contrast` rule of the documents whose subject is a colour role and whose `against` is another.
-  Only pairs with a host colour on one side are checked; the others are the author's, which the checker proves.
+- **Only text and the focus ring are checked.** A colour role **paints text** when a drawing marks a `<text>`,
+  `<tspan>` or `<textPath>`, or an element that holds one, with it (`data-hsvg-color`, fill or stroke); when it is
+  the colour of a text style that a text names or that rich text may use; and, for the player's own text, ink, muted
+  and `on-accent` with widgets and ink with spoken lines (the captions). A `color` binding (6.8) on a part that holds
+  marked text may paint any role there, so then every role paints text. A role that paints only artwork is held to
+  no ratio, unless a document's own `contrast` rule names it (below): the author's rules always count.
+- **The contrast rules of a declared theme.** The set, laid over a theme's colour roles, must keep these pairs of
+  7.7: ink, muted, success, warning and danger on surface 4.5:1, each `on-<role>` on `<role>` 4.5:1, and any other
+  role that paints text (an accent, a kit's own role) on surface 4.5:1, when the first role of the pair paints text; with rich text, each text style's colour on surface and its text on its
+  highlight at the text ratio (8.9); the focus colour (`accent-2`, else `accent`) on surface 3:1, when something can
+  take keyboard focus (a control or the widgets); and always each `contrast` rule of the documents whose subject is a
+  colour role and whose `against` is another. Only pairs with a host colour on one side are checked; the others are
+  the author's, which the checker proves.
 - **The themes checked.** With a host theme pick (7.1), that theme only: the theme comes first, then the colours.
   Without one, every declared theme with colour roles, since an input may switch between them while the page plays.
-- **All or nothing.** If every pair holds, the colours apply on top of the active theme, in every theme the drawing
-  shows, and the player's own controls and captions use them as theme colours. If one pair fails, none apply: the
-  author's theme is used unchanged, and the host hears `W-HOST-COLOR-CONTRAST`, naming the pair, the theme, the ratio
-  and the ratio needed. The host hears a warning through `onError` (or the element's `hsvg:error`); the experience
-  plays on.
+- **Role by role.** A failing pair drops one host colour: its text side when the host set it, else its ground. The
+  check then runs again on what is left, until every pair holds. Every role that passes applies on top of the active
+  theme, in every theme the drawing shows, and the player's own controls and captions use it as a theme colour. A
+  dropped role keeps the theme's colour. For each dropped role the host hears `W-HOST-COLOR-CONTRAST`, naming the
+  role, the pair, the theme, the ratio and the ratio needed, through `onError` (or the element's `hsvg:error`); the
+  experience plays on.
 - **Brand parts stay as drawn.** A host colour reaches only a paint that names a colour role with `data-hsvg-color`
   (6.2). A part without a colour role keeps its drawn paint in every case. There is no mark or key for this: an author
-  who wants a part to keep its colour leaves the role off it.
+  who wants a part to keep its colour leaves the role off it. When `accent` or `accent-2` paints almost nothing at
+  rest, the checker gives the hint `H-COLOR-ROLE-FAINT` (6.2.3): a host's brand colour would barely show.
+- **Changed while playing.** On a mount of a package or a HyperSVG, the host API's `colors(set)` gives a new set: it
+  is checked as at mount (role by role, against the same themes), dropped roles and a refused set are reported the
+  same way, and it replaces the earlier set. A refused set (`W-HOST-COLOR-VALUE`) changes nothing: the earlier
+  colours stay. `colors(null)` takes the host colours away. It returns `{roles, dropped}`: the host colours in use
+  (`null` for none) and the roles dropped, with `refused: true` added for a refused set. It does nothing (`null`)
+  once the player is stopped or destroyed.
+- **In place.** On these mounts, a new host set and a theme picked by an input (7.1) re-colour the drawing on the
+  screen: each paint marked with a colour role takes the role's new colour (a role the new colours lack gives back
+  the drawn paint), and the bindings paint once more. A paint that a binding or a held animation writes keeps that
+  value; the new colour is what the part goes back to when nothing writes it. No element is made again, so keyboard
+  focus, values and clip time stay. A theme that changes more than colours (its icons, spacing, easing, type roles
+  or outline) is drawn again, and so is every theme switch on a packed page; then focus goes back to the control of
+  the same id (7.3).
+- **The still picture** (10.14) uses the same rule: `stillOf` and the host API's `still()` check the host colours
+  role by role, draw the roles that pass and name the roles dropped.
 - Host colours change how things look, nothing else, as a theme does. They are not saved, not part of the state, and
   never reach the experience's values. They do not change reduced motion (5.5). The base has no high-contrast setting
   of its own; the focus mark keeps its forced-colours form (6.6) whatever the colours.

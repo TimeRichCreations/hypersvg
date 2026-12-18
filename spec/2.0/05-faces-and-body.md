@@ -32,7 +32,8 @@ the `values` map. The map key is the value's name.
   clamped; it faults the transaction (9.2). Write `clamp(...)` to keep a number in range. **[playing]**
 - A write that can never fit is refused before play: a `set ... to` or a choice option's `value` whose proven range
   lies wholly outside the value's bounds (`{"set": "score", "to": 5}` with maximum 3), or whose texts are all longer
-  than its `maxLength`. A formula that may fit (`score + 1`) is left to the player. `E-RANGE` **[files]**
+  than its `maxLength`, and a use's `with` whose proven range lies wholly outside the input's bounds (`5` into an
+  input of 0 to 1). A formula that may fit (`score + 1`) is left to the player. `E-RANGE` **[files]**
 - Arrays and objects are immutable. A write replaces the whole value; there are no member writes. **[files]**
 
 ### 5.1.1 Types
@@ -84,8 +85,8 @@ The story graph's memory (3.8) uses the same words: `run`, `session`, `saved`.
 - **Save stamp.** A publisher may drop old stored data when a new version changes it (`saveStamp`, A10.5). **[playing]**
 - Changed `session` and `saved` values are written after each committed transaction (9.2). **[playing]**
 - `player.resetSaved` clears this experience's `session` and `saved` values and the graph memory (3.8), and
-  restores those values' initials; `run` values and the scene on the stage stay. It does not clear knobs (the person's settings, 5.3.2) unless it carries `settings: true`, which restores
-  every knob a settings item names to its initial value. It clears no other storage. **[playing]**
+  restores those values' initials, as writes: each value it changes queues its `changed:` event and the uses that read it are read again (9.2); `run` values and the scene on the stage stay. It does not clear knobs (the person's settings, 5.3.2) unless it carries `settings: true`, which restores
+  every knob a settings item names to its initial value, as a person's setting would. It clears no other storage. **[playing]**
 - Saved values are not a security boundary. They must not hold secrets or personal data. **[review]**
 
 ### 5.1.3 Scope: who reads and who writes
@@ -121,7 +122,8 @@ inputs. `E-HOST-PRIVATE` (10.6) **[files]**
 ## 5.2 Computed values
 
 A **computed value** is a read-only value defined by a formula over other names. The `computed` map takes a name to
-one formula string. Its type is inferred by the checker.
+one formula string (a JSON number or boolean stands for itself, as in any formula field); an object is refused. Its
+type is inferred by the checker.
 
 ```json
 "computed": {"canNext": "phase === 'done' && tries < 3", "stars": "min(score, 3)"}
@@ -129,11 +131,18 @@ one formula string. Its type is inferred by the checker.
 
 - Computed values form an acyclic graph, at most 256 per block. `E-CYCLE`, `E-RANGE` **[files]**
 - Each computed value is cached and evaluated again only when a name it reads changes. `visits` and `canReturn` change
-  only when a link fires, and computed values that read them are evaluated again then. A computed value may not read
-  `elapsed`, which changes all the time; a binding may, and it then repaints every scene while it is mounted. Its
-  formula has its own budget (5.6.6); reading it does not inline it into the reader. **[files]**, **[playing]**
+  only when a link fires, and computed values that read them are evaluated again then. A computed value that reads a
+  name that changes with no write (`now`, `elapsed`, `uses`, `spoken`, `chapter`, `event`) is not cached: it is
+  evaluated again at every read, so keep `elapsed` out of computed values where you can. A binding may read `elapsed`,
+  and it then repaints every scene while it is mounted. Its formula has its own budget (5.6.6); reading it does not inline it
+  into the reader. **[files]**, **[playing]**
 - After each write, computed values that depend on it are evaluated before the next action or guard reads them.
   **[playing]**
+- **Name a formula you repeat.** Added for 2.0 final. When three or more bindings of one block write the same formula
+  (spacing aside, also inside the `{{ }}` of a text or label template), and it is not a small one (it has five or
+  more operators, calls, names and literals), the checker gives the hint `H-FORMULA-REPEATED`: name it once in
+  `computed` and read that name. It names the computed value that already holds the formula, when there is one. A
+  hint never fails a check (10.12). (files)
 
 ## 5.3 Inputs
 
@@ -439,6 +448,7 @@ The function list is closed. No other call is accepted. `E-FORMULA` **[files]**
 |---|---|
 | `min`, `max` | 1..32 numbers: `min(speed, 10)` |
 | `clamp` | Number, low, high, with low ≤ high: `clamp(angle, -20, 20)` |
+| `remap` | Number, inMin, inMax, outMin, outMax: the number's place from inMin to inMax, the same place from outMin to outMax, clamped to the out range: `remap(speed, 0, 120, -90, 90)`. Added after `2.0.0-next.2` |
 | `floor`, `ceil`, `round` | One number; `round` takes ties toward +infinity: `round(score)` |
 | `pow` | Base and exponent; the result must be finite: `pow(2, clamp(level, 0, 10))` |
 | `sqrt` | A number 0 or more: `sqrt(area)` |
@@ -464,6 +474,12 @@ The function list is closed. No other call is accepted. `E-FORMULA` **[files]**
 | `formatNumber` | Number, decimals 0..8, grouping boolean; the active language's marks: `formatNumber(price, 2, true)` |
 | `plural` | Count and a word id; the word's plural form for that count (2.7): `plural(lives, 'livesLeft')` |
 
+- `remap(x, inMin, inMax, outMin, outMax)` takes five finite numbers. Either range may run high to low. With
+  `t = (x − inMin) / (inMax − inMin)`: `t ≤ 0` gives `outMin` exactly, `t ≥ 1` gives `outMax` exactly, and otherwise
+  the result is `outMin + t × (outMax − outMin)`, then clamped between `outMin` and `outMax`. When `inMin` equals
+  `inMax`, `x` below it gives `outMin` and any other `x` gives `outMax`. `−0` is returned as `0`. Like any operator it
+  faults (`E-FORMULA`) when its arithmetic is not finite. A HyperSVG that calls `remap` names the first player that has
+  it in its record (`minPlayer`, 10.15). **[playing]**
 - `append` adds one item, then drops the oldest items until at most `maximum` remain. The input array holds at most
   1024 items. A later write checks the item type and bounds. **[playing]**
 - `filter`, `count`, `sum`, `minBy`, `sort` and `fold` are row functions: they evaluate the array once, then their row
@@ -490,7 +506,7 @@ The function list is closed. No other call is accepted. `E-FORMULA` **[files]**
 - **Text order.** `sort` compares text keys unit by unit; at the first unit that differs, surrogates (the units
   0xD800 to 0xDFFF) sort after every other unit. For text with no lone surrogate this is code point order. No
   function compares text by locale: `'B'` sorts before `'a'`, and `'z'` before `'é'`. **[playing]**
-- **Maths.** `+`, `-`, `*`, `/`, `%`, `sqrt`, `floor`, `ceil`, `round`, `min`, `max` and `clamp` are exact on every
+- **Maths.** `+`, `-`, `*`, `/`, `%`, `sqrt`, `floor`, `ceil`, `round`, `min`, `max`, `clamp` and `remap` are exact on every
   platform (`sqrt` is correctly rounded). `pow`, `exp`, `log`, `sin` and `cos` give the platform's result, within 1
   unit in the last place of the exact one; implementations may differ in the last bits (D62). `sin(d)` and `cos(d)`
   are computed on `(d × π) / 180`, with π the nearest double and `d × π` first; at whole multiples of 90 they are
@@ -573,10 +589,21 @@ timeout and no partial result. `E-RANGE` **[files]**, **[playing]**
 
 - The checker parses every formula, resolves every name in its scope (5.1.3), infers types and refuses a formula whose
   type does not fit its field: guards, `if` and `visible` need booleans; `delayMs` and channel values need numbers.
+  A formula that may give one of several types (a conditional whose branches differ, an `at` whose fallback differs
+  from what it reads) fits only where every one of them fits: `x ? 5 : 'five'` does not fit a number. A member
+  read on an object that may be one of several objects (a row read through `at` with an object fallback, a
+  conditional of objects) must be on every one of them; otherwise read it with `at(o, 'k', fallback)`. The fallback
+  of an `at` on a list's row is an object or `null`.
   `E-FORMULA`, `E-REF-UNKNOWN`, `E-TYPE` **[files]**
+- **What a clean check promises.** A formula the checker passes does not fault on a type or a missing name. Where the
+  checker cannot be sure that a member, a row or a use's output is there (a row by key, a member of a value that may be
+  one of several objects, a value that may be `null`), it refuses the plain read and asks for `at()` with a fallback; it never assumes
+  the value is there. What it cannot settle from the files (a range that only some values pass, a division by a value
+  that may be zero) is left to the player, whose fault names the formula, the owner and the field. **[files]**
 - Where a field needs a proven range (channel values within a part's motion range, `delayMs` and link `afterMs` within
   1..3,600,000, clock speeds, add-on inputs with a range), the checker proves it from declared bounds. Bounds pass
-  through names, arithmetic, conditionals, `min`, `max`, `clamp`, `floor`, `ceil` and `round`; a conditional's range
+  through names, arithmetic, conditionals, `min`, `max`, `clamp`, `floor`, `ceil` and `round`; `remap` gives the
+  range from its `outMin` to its `outMax`, whatever `x` and the in range are; a conditional's range
   joins both branches (its test does not narrow them); a divisor whose range spans zero fails; `a % n` with a positive literal `n` and a non-negative `a` gives 0..n.
   The interval rules: `+`, `−`, `*` and `/` use interval arithmetic over the corner values (a divisor range that
   spans zero fails); `%` as stated; `length` and `count` give 0..`maxItems`; `index` gives 0..`maxItems − 1`;
@@ -694,7 +721,8 @@ built-in values later without breaking a 2.0 file.
   name an output event, a trigger input, or an event an `emit`, a control (`event`, `missEvent`, an option's `event`)
   or a clip marker produces. Values and results may use them. `E-NAME-RESERVED` **[files]**
 - **Later built-ins never clash.** A built-in event added after 2.0 is named `hsvg:<name>`; a built-in experience
-  output added after 2.0 is heard and read by the host only as `hsvg.<name>` (10.6). Author names hold no `:` or `.`,
+  output added after 2.0 is heard and read by the host only as `hsvg.<name>` (10.6), as `hsvg.settled` is (added for
+  2.0 final). Author names hold no `:` or `.`,
   so neither can meet an author's name. The host may also hear the five 2.0 outputs as `hsvg.<name>`
   (`on('hsvg.entered', fn)`). **[files]**, **[playing]**
 
@@ -813,7 +841,7 @@ guesses: `"type"` for `"kind"`, `knob` or `wheel` for `dial`, and `options` with
 | `held` | button, toggle, slider, dial | A boolean body value, true while the control is held. A slider's or dial's is true from a pointer or touch press until its release or cancel, never from keys (a value bubble shows only while held). |
 | `value` | toggle, choice, slider, dial | A toggle's: a boolean body value of the block that each press flips, before the event is queued; actions may also write it. The toggle is a checkbox (`aria-checked`), and shows its `selected` variant while the value is true: a checkbox or an on and off chip. It may be used with `held`. `E-TYPE` (files) when it does not name a boolean value of the block or a boolean knob. A choice's, slider's or dial's: the block's own value (section 5) written before the event, or a person's setting as `player.setting` names one (5.15): a drawn sound slider or settings switch. Any of the four may name a **knob** of the experience (5.3.2): the control then writes the knob, as a person's change (human-only); every block hears `changed:<knob>` and the host hears `hsvg.changed` (10.6). **The latest change wins (D45):** a host `set` after a press takes effect, and so does a press after a host `set`. So an asset's knob and its own drawn control share one value, with no copy. |
 | `options` | choice | Required. Option id to `{target, value, enabled?, label?, keys?}`; `value` is a formula of the value's type, with text in single quotes (D36). An option's position, from 1, is its target's place in document order among the control's options. The control's `enabled` covers every option; an option's own `enabled` only disables it further, and its `keys` select it. |
-| `axis`, `range`, `positions` | slider, dial (no `axis`) | A slider's travel axis (`x`, the default, or `y`), travel `[start, end]`, optional number of positions. The travel is how far the handle moves from where it is drawn, along its axis, in its parent's units: the solar system's `[0, 256]` runs from the handle's drawn place to 256 units along x, in every layout and at every size. It lies inside the handle's motion range for that axis (`move-x` or `move-y`); `E-RANGE` (files). The travel maps linearly onto the bounds of the number `value`: start gives its minimum, end its maximum; with `positions`, the value snaps to that many evenly spaced values; else a knob's `step` rounds it; with neither, a pointer or a turn gives the value rounded to the largest power of ten that leaves at least 100 values between the bounds (10 to 100 gives tenths, 0 to 270 whole numbers, 0 to 1 hundredths) **[playing]**. The handle shows the value at rest only through a binding: `move` moves it by its number in drawing units, not along the travel, so the binding maps the bounds onto the travel, `start + (v - min) / (max - min) * span`: `{"target": "handle", "move": "(level - 10) / 90 * 200", "axis": "x"}` for `level` from 10 to 100 over `[0, 200]`. A dial's `rotate` binding maps the same way. Without such a binding, `W-CONTROL-STILL` (files). A dial turns its target about the target's pivot, and `range` is the turn in degrees from where the target is drawn, clockwise positive as SVG `rotate`: the oven's `"heat": {"kind": "dial", "target": "knob", "value": "share", "range": [-135, 135]}` turns its knob from 135° left of its drawn angle to 135° right. The span is more than 0 and at most 360; the target has a pivot (`E-PIVOT`) and a `rotate` motion range that holds the range, or `rotate *`; `E-RANGE` (files). |
+| `axis`, `range`, `positions` | slider, dial (no `axis`) | A slider's travel axis (`x`, the default, or `y`), travel `[start, end]`, optional number of positions. The travel is how far the handle moves from where it is drawn, along its axis, in its parent's units: the solar system's `[0, 256]` runs from the handle's drawn place to 256 units along x, in every layout and at every size. It lies inside the handle's motion range for that axis (`move-x` or `move-y`); `E-RANGE` (files). The travel maps linearly onto the bounds of the number `value`: start gives its minimum, end its maximum; with `positions`, the value snaps to that many evenly spaced values; else a knob's `step` rounds it; with neither, a pointer or a turn gives the value rounded to the largest power of ten that leaves at least 100 values between the bounds (10 to 100 gives tenths, 0 to 270 whole numbers, 0 to 1 hundredths) **[playing]**. The handle shows the value at rest by itself: the player places it at `start + (v - min) / (max - min) * span` along the travel (a dial: turns it by that many degrees), as the binding `{"target": "handle", "move": "(level - 10) / 90 * 200", "axis": "x"}` would for `level` from 10 to 100 over `[0, 200]`. It does so only while no binding or clip track of the block writes that channel of the handle (`move` on the slider's axis, or a dial's `rotate`), or of a leader it follows (6.2.1). An author's writer wins: the player then writes nothing, and the author's binding maps the bounds itself (`move` moves by its number in drawing units, not along the travel). Such a writer that does not read the value gives `W-CONTROL-STILL` (files) **[playing]**. A dial turns its target about the target's pivot, and `range` is the turn in degrees from where the target is drawn, clockwise positive as SVG `rotate`: the oven's `"heat": {"kind": "dial", "target": "knob", "value": "share", "range": [-135, 135]}` turns its knob from 135° left of its drawn angle to 135° right. The span is more than 0 and at most 360; the target has a pivot (`E-PIVOT`) and a `rotate` motion range that holds the range, or `rotate *`; `E-RANGE` (files). |
 | `valueText` | slider, dial | A template (section 5) giving the spoken value, such as `"{{ numberText(amount, 0) }} °C"`: the engine writes it as the control's `aria-valuetext` and keeps it fresh when a name it reads changes. Without it the value is spoken as the number. A label that reads its own `value`, directly or through a computed value, is `W-LABEL-HAS-VALUE` (files): the value would be spoken twice. |
 | `drops`, `accept`, `missEvent`, `picked`, `snap` | drag | Allowed drop targets, each a part of the same drawing (`E-REF-UNKNOWN`, files), a formula tested at release, the event for a drop that `accept` refuses, a boolean value of the block that is true while the item is picked up, and whether an accepted item stays on its drop (default `false`). |
 
@@ -838,6 +866,8 @@ inside it, or on a hit part that follows it. Without one it is `W-CONTROL-DRAWN`
   not change. While held, the handle follows the pointer along its travel (clamped to it), and the value changes as
   the pointer reaches each stop (with `positions`) or at once (without). A finger drag on the path does not scroll the
   page. On release the handle settles on its value's place with a short glide; under reduced motion it moves at once.
+  Sliders, dials and drag items read the pointer in the part's units as the page draws them, also under CSS zoom and
+  inside a scaled wrapper (added for 2.0 final); a CSS rotation that the browser leaves out is not guessed.
   **[playing]**
 - **A dial turns a part.** Its hit area is the disc the target sweeps about its pivot (the
   farthest corner of the target's drawn box from the pivot, at least 22 CSS pixels in radius). A press anywhere on the
@@ -848,13 +878,14 @@ inside it, or on a hit part that follows it. Without one it is `W-CONTROL-DRAWN`
   the inner 40% of the disc, at an angle inside the travel) turns it to that angle: the drawn angle points from the
   pivot to the target's box centre, or up when the target is centred on its pivot. Keys, settle and touch are the
   slider's. **[playing]**
-- **One writer.** The author's binding places the handle from the value; the control writes no channel. While held,
-  the player shows the handle at the pointer by one move over what the binding wrote, measured against it at every
-  paint, and lets that move glide away on release. So the handle rests where its binding puts it, and a handle with no
-  binding returns to where it is drawn. A handle that follows a leader (6.2.1) moves its leader. For a dial
-  the move is one outer `rotate` about the pivot, over the `rotate` the binding wrote; a clip track on that `rotate`
-  is `E-WRITER` (files). A slider or dial whose part no binding of its channel (a `move` on the slider's `axis`, or a `rotate`) moves
-  from the value does not show its value at rest: `W-CONTROL-STILL` (files). **[playing]**
+- **One writer.** The handle's channel (a `move` on the slider's `axis`, or a dial's `rotate`) has one writer: the
+  author's binding or clip track when there is one, else the player, which places the handle from the value (above).
+  While held, the player shows the handle at the pointer by one move over what that writer wrote, measured against it
+  at every paint, and lets that move glide away on release. So the handle rests on its value's place, or where the
+  author's writer puts it. A handle that follows a leader (6.2.1) moves its leader, and the player places the leader.
+  For a dial the move is one outer `rotate` about the pivot, over the `rotate` written; a clip track on that `rotate`
+  is `E-WRITER` (files). A slider or dial whose channel has an author's writer, and no binding of that channel reads
+  the value, does not show its value at rest: `W-CONTROL-STILL` (files). **[playing]**
 - **Slider positions.** Without `positions`, an arrow moves a tenth of the range, so the value can be any number between its bounds; a value written by such a slider and compared with `===` or `!==` gives `W-SLIDER-EQUALS` (files). `positions` is an integer 2..1000, or a formula
   that reads the block's names (usually its inputs, such as `clamp(round((maximum - minimum) / step) + 1, 2, 1000)`),
   truncated to an integer and read again when a name it reads changes; the checker proves it lies in 2..1000 (5.6.7),
@@ -867,7 +898,9 @@ inside it, or on a hit part that follows it. Without one it is `W-CONTROL-DRAWN`
   focus is inside the group the focused option holds it, so Tab goes on to the next control; when focus leaves, it goes
   back to the checked option, else the first usable one); arrows
   move and wrap, Home and End jump, Enter and Space select; hidden and disabled options are skipped. Slider and dial:
-  ArrowRight and ArrowUp move one stop towards `end`, ArrowLeft and ArrowDown one towards `start`, Page Up and Page
+  ArrowUp moves one stop towards the value's maximum and ArrowDown one towards its minimum. ArrowRight and ArrowLeft
+  move the handle right and left on the screen, so on a slider drawn backwards (its travel runs right to left, such as
+  `range` `[200, 0]`) ArrowRight lowers the value; a dial keeps ArrowRight with ArrowUp. Page Up and Page
   Down a tenth of the travel (whole stops with `positions`, at least one), Home and End jump. Drag: Enter or Space picks up and drops, and arrows move between the shown `drops` while held (a hidden drop is no stop), while a polite live region names the drop the item is over (its label, else its text); the item is `aria-pressed` and shows its `pressed` variant from the moment it is picked up (by a key, a tap or a press) until it is dropped or Escape lets it go; Escape cancels and returns the item home; a cancel queues no
   event. Tab and Escape cannot be control `keys`: Tab moves focus, and Escape cancels a drag or closes a dialog
   (playing).
@@ -996,7 +1029,9 @@ block becomes active and when it is removed.
 - **Only the first reaction whose guard passes runs.** Put related work in one action list. This replaces the old
   runtime rule that ran every matching rule (A13.5). **[playing]**
 - Root reactions run after the block's machines (5.14) and have no `target`. **[files]**
-- Exit lists may not emit an outcome (3.3) or run a human-only action (5.15.4). `E-NAVIGATION`, `E-HUMAN-ONLY` **[files]**
+- Exit lists may not emit an outcome (3.3). `E-NAVIGATION` **[files]** An exit list may run a human-only action
+  (5.15.4): it runs under the source of the change that ends its block, so it faults `E-HUMAN-ONLY` when a host or a
+  program makes that change (4.5). **[playing]**
 
 ## 5.14 Machines
 
@@ -1046,8 +1081,22 @@ always has an `id` (a kebab-case name), so a test or a trace can name it: `"on":
   repeating 100 ms timer re-arms from its due time (the next deadline is the old one plus the delay). There is no
   `every`. Timers count on the owner's local clock (3.10). A machine timer is a time limit for a person: its delay
   is multiplied by the person's `timeLimits` setting (5.5, 10.13), and 0 holds it off; a change applies at once to
-  waiting timers. **[files]**, **[playing]**
+  waiting timers. **[files]**, **[playing]** While playing, a delay outside 1..3,600,000 faults with `E-RANGE` when
+  its state is entered: every state entered, also each parent entered on the way down to a deeper target.
+  **[playing]**
+- A timer that comes round again in under 50 ms (a self-target, a target inside its state, an ancestor whose initial
+  states lead back, or a loop of timers) runs more than 20 times a second while its state is active: heavy on a phone
+  and faster than anyone sees. It warns; it is not a floor, and the file still works. The delay is its lowest proven
+  value. `W-TIMER-FAST` (files).
 - `active('green')` reads whether a machine state is active. Do not mirror a machine in a second value. **[review]**
+- `active()` is true when any machine of the block is in that state, and always true when a machine has that id.
+  When the name is held twice (a state in two machines, or a machine id and a state, of that machine or another), the
+  formula cannot say which one it means: give them different names. `W-ACTIVE-AMBIGUOUS` (files).
+- **States kept apart.** Added for 2.0 final. A guard such as `!active('moving')` on a transition into a state of
+  another machine keeps the two states apart on that transition only. When another path of events and timers still
+  reaches both, the checker gives the hint `H-INTERLOCK-PATH` with that path. To have it proven, declare a rule of kind
+  `interlock` (A11.1), which follows every event and timer in the dispatch order above and warns
+  (`W-INTERLOCK-PATH`) where it cannot prove the states apart. (files)
 - Lesson steps are sibling machine states with Next and Back transitions. A choice's selected option is a value; its
   progress (asking, hint, resolved) is a machine.
 

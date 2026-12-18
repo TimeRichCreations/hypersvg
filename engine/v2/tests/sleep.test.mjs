@@ -5,7 +5,7 @@
 // the page's wiring is engine/v2/tests/browser/sleep-browser.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
-import { nextDue, framesSince } from '../src/sleep.mjs';
+import { nextDue, framesSince, framePeriod, MIN_FRAME_MS } from '../src/sleep.mjs';
 import { logic } from '../src/logic.mjs';
 import { loadExperience } from '../src/load.mjs';
 import { folder, startPlayer, closeExamples } from '../tools/make-plays.mjs';
@@ -67,6 +67,13 @@ const folderSource = (rel) => {
 };
 
 export const tests = {
+  'a frame period is a whole frame: two callbacks a fraction of a millisecond apart measure none'() {
+    eq(framePeriod(null, 16), null, 'no frame before');
+    eq(framePeriod(100, 100.1), null, 'two callbacks 0.1 ms apart are one frame');
+    eq(framePeriod(100, 100 + MIN_FRAME_MS - 0.01), null);
+    eq(framePeriod(100, 116.7), 16.700000000000003);
+    eq(framePeriod(100, 108.3), 8.299999999999997, 'a 120 Hz display');
+  },
   'framesSince: whole frames only, each min(100, round(period)) ms, never past now'() {
     eq(framesSince(0, 100, 16), { frames: 6, ms: 96, last: 96 });
     eq(framesSince(10, 10, 16), { frames: 0, ms: 0, last: 10 });

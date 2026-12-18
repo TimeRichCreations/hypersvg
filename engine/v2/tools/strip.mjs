@@ -7,7 +7,7 @@ const REGEX_AFTER = new Set([...'(,=:[!&|?{};+-*%<>~^']);
 const REGEX_WORDS = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await', 'instanceof']);
 const WORD = /[A-Za-z0-9_$]/;
 
-export function stripComments(src) {
+export function stripComments(src, { indent = true } = {}) {
   let out = '';
   let i = 0;
   const n = src.length;
@@ -28,6 +28,7 @@ export function stripComments(src) {
   while (i < n) {
     const c = src[i];
     const d = src[i + 1];
+    if (!indent && (c === ' ' || c === '\t') && (out === '' || out.endsWith('\n'))) { i++; continue; } // a code line's indent (never a template's text)
     if (c === '/' && d === '/') { while (i < n && src[i] !== '\n') i++; continue; }
     if (c === '/' && d === '*') {
       const end = src.indexOf('*/', i + 2);
